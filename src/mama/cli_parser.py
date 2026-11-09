@@ -212,12 +212,18 @@ def setup_cli_parser() -> argparse.ArgumentParser:
     p_build_os.completer = os_completer
     p_build_builder = p_build.add_argument("builder", nargs="?", default="os-builder", help="Builder machine name")
     p_build_builder.completer = machine_completer
+    p_build.add_argument("--kernel-repo", dest="kernel_repo", type=str, default=None, help="Path to Linux kernel git repository to compile and install")
+    p_build.add_argument("--kernel-branch", "--kernel-ref", dest="kernel_branch", type=str, default=None, help="Git branch, tag, or commit to build (optional)")
+    p_build.add_argument("--kernel-config", dest="kernel_config", type=str, default=None, help="Kernel configuration (.config file or make target like defconfig, optional)")
 
     p_run_script = subparsers.add_parser("run-os-build-script", parents=[parent_parser], help="Run local OS build script", formatter_class=HELP_FORMATTER)
     p_run_script_arch = p_run_script.add_argument("arch", help="Architecture")
     p_run_script_arch.completer = arch_completer
     p_run_script_os = p_run_script.add_argument("os", help="OS name")
     p_run_script_os.completer = os_completer
+    p_run_script.add_argument("--kernel-repo", dest="kernel_repo", type=str, default=None, help="Path to Linux kernel git repository to compile and install")
+    p_run_script.add_argument("--kernel-branch", "--kernel-ref", dest="kernel_branch", type=str, default=None, help="Git branch, tag, or commit to build (optional)")
+    p_run_script.add_argument("--kernel-config", dest="kernel_config", type=str, default=None, help="Kernel configuration (.config file or make target like defconfig, optional)")
 
     p_install = subparsers.add_parser("install-os", parents=[parent_parser], help="Install OS to a machine", formatter_class=HELP_FORMATTER)
     p_install_mach = p_install.add_argument("machine", help="Target machine")

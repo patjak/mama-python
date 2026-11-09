@@ -120,6 +120,9 @@ def main() -> None:
             os_name=args.os,
             builder=args.builder,
             packages=args.packages,
+            kernel_repo=getattr(args, "kernel_repo", None),
+            kernel_branch=getattr(args, "kernel_branch", None),
+            kernel_config=getattr(args, "kernel_config", None),
         )
 
     elif args.command == "run-os-build-script":
@@ -127,6 +130,9 @@ def main() -> None:
             arch=args.arch,
             os_name=args.os,
             packages=args.packages,
+            kernel_repo=getattr(args, "kernel_repo", None),
+            kernel_branch=getattr(args, "kernel_branch", None),
+            kernel_config=getattr(args, "kernel_config", None),
         )
 
     elif args.command == "install-os":

@@ -6,7 +6,7 @@ import pathlib
 import shutil
 import socket
 import subprocess
-from typing import Union
+from typing import Optional, Union
 import xml.etree.ElementTree as ET
 
 from rich.console import Console
@@ -57,6 +57,9 @@ def build_os(
     os_name: str,
     builder: Union[Machine, str] = "os-builder",
     packages: str = "",
+    kernel_repo: Optional[str] = None,
+    kernel_branch: Optional[str] = None,
+    kernel_config: Optional[str] = None,
 ) -> None:
     """Build a deployable OS locally or delegate to a designated worker/builder machine."""
     if isinstance(builder, Machine):
@@ -76,7 +79,18 @@ def build_os(
     mama_arch = subprocess.check_output(["uname", "-p"], text=True).strip()
     sudo_prefix = [] if Util.is_root() else ["sudo"]
 
-    if mama_arch == arch and builder_mach.only_vm:
+    if kernel_repo:
+        # Custom kernel repository must be built locally on the MAMA server
+        out(f"Building OS '{arch}/{os_name}' with custom kernel from '{kernel_repo}' on MAMA server...")
+        run_os_build_script(
+            arch,
+            os_name,
+            packages=packages,
+            kernel_repo=kernel_repo,
+            kernel_branch=kernel_branch,
+            kernel_config=kernel_config,
+        )
+    elif mama_arch == arch and builder_mach.only_vm:
         run_os_build_script(arch, os_name, packages=packages)
     else:
         cmd = sudo_prefix + ["mama", "job", "os-builder", "run", builder_mach.name, arch, os_name]
@@ -155,7 +169,14 @@ def check_required_packagemanager(desc: pathlib.Path) -> None:
         )
 
 
-def run_os_build_script(arch: str, os_name: str, packages: str = "") -> None:
+def run_os_build_script(
+    arch: str,
+    os_name: str,
+    packages: str = "",
+    kernel_repo: Optional[str] = None,
+    kernel_branch: Optional[str] = None,
+    kernel_config: Optional[str] = None,
+) -> None:
     """Execute local Kiwi-ng build, mount proc/sys, chroot dracut initramfs generation, and install authorized_keys."""
     packages_list = [f"--add-package={p}" for p in packages.split()]
 

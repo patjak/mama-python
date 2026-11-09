@@ -101,6 +101,53 @@ class TestCliParser(unittest.TestCase):
         self.assertEqual(args.command, "dhcp")
         self.assertEqual(args.dhcp_action, "sync")
 
+    def test_parse_build_os_defaults(self):
+        args = self.parser.parse_args(["build-os", "x86_64", "leap-16.0"])
+        self.assertEqual(args.command, "build-os")
+        self.assertEqual(args.arch, "x86_64")
+        self.assertEqual(args.os, "leap-16.0")
+        self.assertEqual(args.builder, "os-builder")
+        self.assertIsNone(args.kernel_repo)
+        self.assertIsNone(args.kernel_branch)
+        self.assertIsNone(args.kernel_config)
+
+    def test_parse_build_os_with_kernel_options(self):
+        args = self.parser.parse_args([
+            "build-os", "x86_64", "leap-16.0", "custom-builder",
+            "--kernel-repo", "/home/user/linux.git",
+            "--kernel-branch", "v6.12",
+            "--kernel-config", "defconfig",
+        ])
+        self.assertEqual(args.command, "build-os")
+        self.assertEqual(args.arch, "x86_64")
+        self.assertEqual(args.os, "leap-16.0")
+        self.assertEqual(args.builder, "custom-builder")
+        self.assertEqual(args.kernel_repo, "/home/user/linux.git")
+        self.assertEqual(args.kernel_branch, "v6.12")
+        self.assertEqual(args.kernel_config, "defconfig")
+
+        # Also test alias --kernel-ref
+        args_ref = self.parser.parse_args([
+            "build-os", "x86_64", "leap-16.0",
+            "--kernel-repo", "/home/user/linux.git",
+            "--kernel-ref", "my-feature-branch",
+        ])
+        self.assertEqual(args_ref.kernel_branch, "my-feature-branch")
+
+    def test_parse_run_os_build_script_with_kernel_options(self):
+        args = self.parser.parse_args([
+            "run-os-build-script", "x86_64", "leap-16.0",
+            "--kernel-repo", "/home/user/linux.git",
+            "--kernel-branch", "main",
+            "--kernel-config", "/path/to/.config",
+        ])
+        self.assertEqual(args.command, "run-os-build-script")
+        self.assertEqual(args.arch, "x86_64")
+        self.assertEqual(args.os, "leap-16.0")
+        self.assertEqual(args.kernel_repo, "/home/user/linux.git")
+        self.assertEqual(args.kernel_branch, "main")
+        self.assertEqual(args.kernel_config, "/path/to/.config")
+
     def test_generate_machines_table(self):
         from unittest.mock import patch
         from mama.cli_commands import generate_machines_table
