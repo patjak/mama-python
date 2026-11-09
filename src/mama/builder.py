@@ -353,6 +353,58 @@ def compile_and_install_kernel(
             subprocess.run(sudo_prefix + ["rm", "-Rf", str(build_dir)])
 
 
+def deploy_kernel_to_rootfs(
+    repo_path_str: str,
+    target_rootfs: pathlib.Path,
+    arch: str,
+    kernel_branch: Optional[str] = None,
+    kernel_config: Optional[str] = None,
+) -> Optional[str]:
+    """Compile and install custom kernel into target_rootfs, generate initramfs with dracut, and set permissions."""
+    custom_kver = compile_and_install_kernel(
+        repo_path_str=repo_path_str,
+        target_rootfs=target_rootfs,
+        arch=arch,
+        kernel_branch=kernel_branch,
+        kernel_config=kernel_config,
+    )
+    if not custom_kver:
+        return None
+
+    console = Console()
+    sudo_prefix = [] if Util.is_root() else ["sudo"]
+
+    with console.status("[bold cyan]Mounting procfs and sysfs...[/bold cyan]"):
+        pass
+
+    with chroot_mounts(target_rootfs):
+        with console.status(f"[bold cyan]Generating initramfs with dracut for custom kernel {custom_kver}...[/bold cyan]"):
+            res = subprocess.run(
+                sudo_prefix + ["chroot", str(target_rootfs), "dracut", "-f", f"/boot/initrd-{custom_kver}", "--kver", custom_kver]
+            )
+
+        if res.returncode != 0:
+            error(f"Failed to run dracut -f for custom kernel {custom_kver} inside chroot")
+            return None
+
+        custom_initrd = target_rootfs / "boot" / f"initrd-{custom_kver}"
+        if custom_initrd.exists():
+            try:
+                t = time.time() + 5
+                os.utime(custom_initrd, (t, t))
+            except OSError:
+                subprocess.run(sudo_prefix + ["touch", str(custom_initrd)])
+
+    boot_dir = target_rootfs / "boot"
+    if boot_dir.is_dir():
+        boot_files = [f for f in boot_dir.iterdir() if f.is_file()]
+        if boot_files:
+            chmod_args = [str(f) for f in boot_files]
+            subprocess.run(sudo_prefix + ["chmod", "644"] + chmod_args)
+
+    return custom_kver
+
+
 def run_os_build_script(
     arch: str,
     os_name: str,
@@ -410,9 +462,28 @@ def run_os_build_script(
             subprocess.run(sudo_prefix + ["rm", "-Rf", str(tmp_dir)])
             return
 
-        custom_kver = None
+        with console.status("[bold cyan]Mounting procfs and sysfs...[/bold cyan]"):
+            pass
+
+        with chroot_mounts(tmp_dir):
+            config_files = list((tmp_dir / "boot").glob("config-*"))
+            if not config_files and not kernel_repo:
+                error("Failed to find /boot/config-*")
+                subprocess.run(sudo_prefix + ["rm", "-Rf", str(tmp_dir)])
+                return
+
+            for cfg in sorted(config_files):
+                kver = cfg.name.split("config-", 1)[1]
+                with console.status(f"[bold cyan]Generating initramfs with dracut (kernel {kver})...[/bold cyan]"):
+                    res = subprocess.run(sudo_prefix + ["chroot", str(tmp_dir), "dracut", "-f", f"/boot/initrd-{kver}", "--kver", kver])
+
+                if res.returncode != 0:
+                    error(f"Failed to run dracut -f for {kver} inside chroot")
+                    subprocess.run(sudo_prefix + ["rm", "-Rf", str(tmp_dir)])
+                    return
+
         if kernel_repo:
-            custom_kver = compile_and_install_kernel(
+            custom_kver = deploy_kernel_to_rootfs(
                 repo_path_str=kernel_repo,
                 target_rootfs=tmp_dir,
                 arch=arch,
@@ -423,46 +494,6 @@ def run_os_build_script(
                 error("Custom kernel build failed. Aborting OS build.")
                 subprocess.run(sudo_prefix + ["rm", "-Rf", str(tmp_dir)])
                 return
-
-        with console.status("[bold cyan]Mounting procfs and sysfs...[/bold cyan]"):
-            pass
-
-        with chroot_mounts(tmp_dir):
-            config_files = list((tmp_dir / "boot").glob("config-*"))
-            if not config_files:
-                error("Failed to find /boot/config-*")
-                subprocess.run(sudo_prefix + ["rm", "-Rf", str(tmp_dir)])
-                return
-
-            for cfg in sorted(config_files):
-                kver = cfg.name.split("config-", 1)[1]
-                if custom_kver and kver == custom_kver:
-                    continue  # Generate custom kernel last to ensure newest timestamp
-
-                with console.status(f"[bold cyan]Generating initramfs with dracut (kernel {kver})...[/bold cyan]"):
-                    res = subprocess.run(sudo_prefix + ["chroot", str(tmp_dir), "dracut", "-f", f"/boot/initrd-{kver}", "--kver", kver])
-
-                if res.returncode != 0:
-                    error(f"Failed to run dracut -f for {kver} inside chroot")
-                    subprocess.run(sudo_prefix + ["rm", "-Rf", str(tmp_dir)])
-                    return
-
-            if custom_kver:
-                with console.status(f"[bold cyan]Generating initramfs with dracut (custom kernel {custom_kver})...[/bold cyan]"):
-                    res = subprocess.run(sudo_prefix + ["chroot", str(tmp_dir), "dracut", "-f", f"/boot/initrd-{custom_kver}", "--kver", custom_kver])
-
-                if res.returncode != 0:
-                    error(f"Failed to run dracut -f for custom kernel {custom_kver} inside chroot")
-                    subprocess.run(sudo_prefix + ["rm", "-Rf", str(tmp_dir)])
-                    return
-
-                custom_initrd = tmp_dir / "boot" / f"initrd-{custom_kver}"
-                if custom_initrd.exists():
-                    try:
-                        t = time.time() + 5
-                        os.utime(custom_initrd, (t, t))
-                    except OSError:
-                        subprocess.run(sudo_prefix + ["touch", str(custom_initrd)])
 
         res = subprocess.run(sudo_prefix + ["rm", "-Rf", str(target)])
         if res.returncode != 0:

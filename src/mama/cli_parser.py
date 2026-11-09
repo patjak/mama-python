@@ -234,6 +234,14 @@ def setup_cli_parser() -> argparse.ArgumentParser:
     p_install_os.completer = os_completer
     p_install.add_argument("name", nargs="?", default=None, help="Destination installation name")
 
+    p_install_k = subparsers.add_parser("install-kernel", parents=[parent_parser], help="Build and install kernel to an installed OS", formatter_class=HELP_FORMATTER)
+    p_install_k_mach = p_install_k.add_argument("machine", help="Target machine")
+    p_install_k_mach.completer = machine_completer
+    p_install_k.add_argument("--kernel-repo", dest="kernel_repo", type=str, required=True, help="Path to Linux kernel git repository to compile and install")
+    p_install_k.add_argument("--kernel-branch", "--kernel-ref", dest="kernel_branch", type=str, default=None, help="Git branch, tag, or commit to build (optional)")
+    p_install_k.add_argument("--kernel-config", dest="kernel_config", type=str, default=None, help="Kernel configuration (.config file or make target like defconfig, optional)")
+    p_install_k.add_argument("--no-set-default", dest="no_set_default", action="store_true", help="Do not set the newly installed kernel as the default for the machine")
+
     p_del_os = subparsers.add_parser("delete-os", parents=[parent_parser], help="Delete an OS installed on a machine", formatter_class=HELP_FORMATTER)
     p_del_os_mach = p_del_os.add_argument("machine", help="Target machine")
     p_del_os_mach.completer = machine_completer

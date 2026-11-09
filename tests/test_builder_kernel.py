@@ -10,6 +10,7 @@ from mama.builder import (
     build_os,
     check_kernel_build_dependencies,
     compile_and_install_kernel,
+    deploy_kernel_to_rootfs,
 )
 
 
@@ -464,6 +465,137 @@ class TestBuilderKernel(unittest.TestCase):
         # Ensure dracut was invoked for the custom kernel
         custom_dracut = [c for c in dracut_calls if "6.12.0-custom" in c]
         self.assertTrue(len(custom_dracut) > 0)
+
+    @patch("mama.builder.Util.is_root", return_value=True)
+    @patch("mama.builder.compile_and_install_kernel", return_value="6.12.0-deploy-test")
+    @patch("mama.builder.chroot_mounts")
+    @patch("mama.builder.subprocess.run")
+    def test_deploy_kernel_to_rootfs_success(self, mock_run, mock_chroot, mock_compile, mock_root):
+        target_root = self.root_dir / "target_rootfs"
+        boot_dir = target_root / "boot"
+        boot_dir.mkdir(parents=True)
+        (boot_dir / "initrd-6.12.0-deploy-test").write_bytes(b"INITRD")
+
+        mock_run.return_value = MagicMock(returncode=0)
+
+        kver = deploy_kernel_to_rootfs(
+            repo_path_str="/path/to/linux.git",
+            target_rootfs=target_root,
+            arch="x86_64",
+        )
+
+        self.assertEqual(kver, "6.12.0-deploy-test")
+        mock_compile.assert_called_once()
+        # Verify dracut command was called in chroot
+        dracut_calls = [c for c in mock_run.call_args_list if "dracut" in [str(x) for x in c[0][0]]]
+        self.assertEqual(len(dracut_calls), 1)
+
+    @patch("mama.builder.compile_and_install_kernel", return_value=None)
+    def test_deploy_kernel_to_rootfs_compile_fails(self, mock_compile):
+        target_root = self.root_dir / "target_rootfs"
+        kver = deploy_kernel_to_rootfs(
+            repo_path_str="/path/to/linux.git",
+            target_rootfs=target_root,
+            arch="x86_64",
+        )
+        self.assertIsNone(kver)
+
+    @patch("mama.builder.Util.is_root", return_value=True)
+    @patch("mama.builder.compile_and_install_kernel", return_value="6.12.0-test")
+    @patch("mama.builder.chroot_mounts")
+    @patch("mama.builder.subprocess.run")
+    def test_deploy_kernel_to_rootfs_dracut_fails(self, mock_run, mock_chroot, mock_compile, mock_root):
+        target_root = self.root_dir / "target_rootfs"
+        mock_run.return_value = MagicMock(returncode=1)  # dracut fails
+
+        kver = deploy_kernel_to_rootfs(
+            repo_path_str="/path/to/linux.git",
+            target_rootfs=target_root,
+            arch="x86_64",
+        )
+        self.assertIsNone(kver)
+
+    @patch("mama.cli_commands.select_machine")
+    def test_cmd_install_kernel_running_fails(self, mock_select):
+        from mama.cli_commands import cmd_install_kernel
+        from mama.machine import Machine
+
+        mock_mach = MagicMock(spec=Machine)
+        mock_mach.name = "box1"
+        mock_mach.get_state.return_value = "online"
+        mock_select.return_value = mock_mach
+
+        with self.assertRaises(SystemExit):
+            cmd_install_kernel("box1", "/path/to/linux.git")
+
+    @patch("mama.cli_commands.select_machine")
+    def test_cmd_install_kernel_no_os_fails(self, mock_select):
+        from mama.cli_commands import cmd_install_kernel
+        from mama.machine import Machine
+
+        mock_mach = MagicMock(spec=Machine)
+        mock_mach.name = "box1"
+        mock_mach.get_state.return_value = "offline"
+        mock_mach.os = ""
+        mock_select.return_value = mock_mach
+
+        with self.assertRaises(SystemExit):
+            cmd_install_kernel("box1", "/path/to/linux.git")
+
+    @patch("mama.cli_commands.config.MAMA_PATH")
+    @patch("mama.cli_commands.select_machine")
+    def test_cmd_install_kernel_missing_rootfs_fails(self, mock_select, mock_mama_path):
+        from mama.cli_commands import cmd_install_kernel
+        from mama.machine import Machine
+
+        mock_mama_path.__str__ = MagicMock(return_value=str(self.root_dir))
+        mock_mach = MagicMock(spec=Machine)
+        mock_mach.name = "box1"
+        mock_mach.get_state.return_value = "offline"
+        mock_mach.os = "x86_64/leap-16.0"
+        mock_select.return_value = mock_mach
+
+        with patch("pathlib.Path.is_dir", return_value=False):
+            with self.assertRaises(SystemExit):
+                cmd_install_kernel("box1", "/path/to/linux.git")
+
+    @patch("mama.cli_commands.deploy_kernel_to_rootfs", return_value="6.12.0-install-cmd")
+    @patch("mama.cli_commands.select_machine")
+    def test_cmd_install_kernel_success_sets_kernel(self, mock_select, mock_deploy):
+        from mama.cli_commands import cmd_install_kernel
+        from mama.machine import Machine
+
+        mock_mach = MagicMock(spec=Machine)
+        mock_mach.name = "box1"
+        mock_mach.get_state.return_value = "offline"
+        mock_mach.os = "x86_64/leap-16.0"
+        mock_mach.arch = "x86_64"
+        mock_select.return_value = mock_mach
+
+        with patch("pathlib.Path.is_dir", return_value=True):
+            cmd_install_kernel("box1", "/path/to/linux.git")
+
+        mock_deploy.assert_called_once()
+        mock_mach.set.assert_called_once_with("kernel", "6.12.0-install-cmd")
+
+    @patch("mama.cli_commands.deploy_kernel_to_rootfs", return_value="6.12.0-install-cmd")
+    @patch("mama.cli_commands.select_machine")
+    def test_cmd_install_kernel_no_set_default(self, mock_select, mock_deploy):
+        from mama.cli_commands import cmd_install_kernel
+        from mama.machine import Machine
+
+        mock_mach = MagicMock(spec=Machine)
+        mock_mach.name = "box1"
+        mock_mach.get_state.return_value = "offline"
+        mock_mach.os = "x86_64/leap-16.0"
+        mock_mach.arch = "x86_64"
+        mock_select.return_value = mock_mach
+
+        with patch("pathlib.Path.is_dir", return_value=True):
+            cmd_install_kernel("box1", "/path/to/linux.git", no_set_default=True)
+
+        mock_deploy.assert_called_once()
+        mock_mach.set.assert_not_called()
 
 
 if __name__ == "__main__":

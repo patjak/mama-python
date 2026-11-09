@@ -148,6 +148,33 @@ class TestCliParser(unittest.TestCase):
         self.assertEqual(args.kernel_branch, "main")
         self.assertEqual(args.kernel_config, "/path/to/.config")
 
+    def test_parse_install_kernel_options(self):
+        args = self.parser.parse_args([
+            "install-kernel", "box1",
+            "--kernel-repo", "/home/user/linux.git",
+            "--kernel-branch", "v6.12",
+            "--kernel-config", "defconfig",
+            "--no-set-default",
+        ])
+        self.assertEqual(args.command, "install-kernel")
+        self.assertEqual(args.machine, "box1")
+        self.assertEqual(args.kernel_repo, "/home/user/linux.git")
+        self.assertEqual(args.kernel_branch, "v6.12")
+        self.assertEqual(args.kernel_config, "defconfig")
+        self.assertTrue(args.no_set_default)
+
+        # Default options
+        args_default = self.parser.parse_args([
+            "install-kernel", "box1",
+            "--kernel-repo", "/home/user/linux.git",
+        ])
+        self.assertEqual(args_default.command, "install-kernel")
+        self.assertEqual(args_default.machine, "box1")
+        self.assertEqual(args_default.kernel_repo, "/home/user/linux.git")
+        self.assertIsNone(args_default.kernel_branch)
+        self.assertIsNone(args_default.kernel_config)
+        self.assertFalse(args_default.no_set_default)
+
     def test_generate_machines_table(self):
         from unittest.mock import patch
         from mama.cli_commands import generate_machines_table

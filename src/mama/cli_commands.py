@@ -14,7 +14,7 @@ from rich.table import Table
 
 from . import config
 from .bootinfo import bootinfo
-from .builder import build_os, run_os_build_script
+from .builder import build_os, deploy_kernel_to_rootfs, run_os_build_script
 from .cli_parser import format_duration
 from .dhcp import DnsmasqManager
 from .job import Job
@@ -660,6 +660,53 @@ def cmd_install_os(machine: str, arch: str, os_name: str, name: Optional[str] = 
             fatal("Failed to copy new OS to destination")
 
     out("OS install succeeded!")
+
+
+def cmd_install_kernel(
+    machine: str,
+    kernel_repo: str,
+    kernel_branch: Optional[str] = None,
+    kernel_config: Optional[str] = None,
+    no_set_default: bool = False,
+) -> None:
+    mach = select_machine(machine)
+    if not isinstance(mach, Machine):
+        fatal(f"Invalid machine name: {machine}")
+
+    curr_state = mach.get_state()
+    if curr_state in ("booting", "online", "power-on", "cycling"):
+        fatal(f"Machine '{mach.name}' is currently running (state: {curr_state}). Stop it before installing a kernel.")
+
+    if not mach.os or mach.os == "NONE/NONE":
+        fatal(f"Machine '{mach.name}' has no OS configured! Install an OS first with 'mama install-os'.")
+
+    target_rootfs = pathlib.Path(config.MAMA_PATH) / "machines" / mach.name / mach.os
+    if not target_rootfs.is_dir():
+        fatal(
+            f"Installed OS path does not exist for '{mach.name}': {target_rootfs}\n"
+            f"Install it with: mama install-os {mach.name} <arch> <os>"
+        )
+
+    arch = mach.os.split("/")[0] if "/" in mach.os else mach.arch
+    out(f"Installing custom kernel from '{kernel_repo}' to '{mach.name}' ({mach.os})...")
+
+    with mach.lock():
+        kver = deploy_kernel_to_rootfs(
+            repo_path_str=kernel_repo,
+            target_rootfs=target_rootfs,
+            arch=arch,
+            kernel_branch=kernel_branch,
+            kernel_config=kernel_config,
+        )
+
+    if not kver:
+        fatal(f"Failed to compile and install custom kernel to '{mach.name}'")
+
+    if not no_set_default:
+        mach.set("kernel", kver)
+        out(f"Successfully installed and set active kernel to '{kver}' on '{mach.name}'")
+    else:
+        out(f"Successfully installed kernel '{kver}' on '{mach.name}' (active kernel unchanged)")
 
 
 def cmd_delete_os(machine: str, arch: str, os_name: str) -> None:

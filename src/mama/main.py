@@ -143,6 +143,15 @@ def main() -> None:
             name=args.name,
         )
 
+    elif args.command == "install-kernel":
+        cli_commands.cmd_install_kernel(
+            machine=args.machine,
+            kernel_repo=args.kernel_repo,
+            kernel_branch=getattr(args, "kernel_branch", None),
+            kernel_config=getattr(args, "kernel_config", None),
+            no_set_default=getattr(args, "no_set_default", False),
+        )
+
     elif args.command == "delete-os":
         cli_commands.cmd_delete_os(
             machine=args.machine,
