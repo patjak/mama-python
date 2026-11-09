@@ -194,6 +194,15 @@ def check_kernel_build_dependencies() -> None:
         )
 
 
+def sanitize_kernel_config(scripts_cfg: pathlib.Path, cfg_file: pathlib.Path) -> None:
+    """Clear distro-specific keys and certs from .config so compilation succeeds on local host."""
+    if not scripts_cfg.is_file() or not cfg_file.is_file():
+        return
+    subprocess.run(["sh", str(scripts_cfg), "--file", str(cfg_file), "--set-str", "SYSTEM_TRUSTED_KEYS", ""], capture_output=True)
+    subprocess.run(["sh", str(scripts_cfg), "--file", str(cfg_file), "--set-str", "SYSTEM_REVOCATION_KEYS", ""], capture_output=True)
+    subprocess.run(["sh", str(scripts_cfg), "--file", str(cfg_file), "--undefine", "MODULE_SIG_KEY"], capture_output=True)
+
+
 def compile_and_install_kernel(
     repo_path_str: str,
     target_rootfs: pathlib.Path,
@@ -253,15 +262,19 @@ def compile_and_install_kernel(
     try:
         # Step 1: Configure the kernel
         cfg_file = build_dir / ".config"
+        scripts_cfg = repo_path / "scripts" / "config"
+
         if kernel_config:
             kcfg_path = pathlib.Path(kernel_config)
             if kcfg_path.is_file():
                 out(f"Using custom kernel config file: {kcfg_path}")
                 shutil.copy(kcfg_path, cfg_file)
+                sanitize_kernel_config(scripts_cfg, cfg_file)
                 res = subprocess.run(make_cmd + ["olddefconfig"])
             else:
                 out(f"Configuring kernel with target '{kernel_config}'...")
                 res = subprocess.run(make_cmd + [kernel_config])
+                sanitize_kernel_config(scripts_cfg, cfg_file)
             if res.returncode != 0:
                 error(f"Failed to configure kernel with config '{kernel_config}'")
                 return None
@@ -270,17 +283,18 @@ def compile_and_install_kernel(
             if stock_configs:
                 out(f"Reusing stock OS kernel config: {stock_configs[0].name}")
                 shutil.copy(stock_configs[0], cfg_file)
-                scripts_cfg = repo_path / "scripts" / "config"
-                if scripts_cfg.is_file() and os.access(scripts_cfg, os.X_OK):
-                    subprocess.run([str(scripts_cfg), "--file", str(cfg_file), "--set-str", "SYSTEM_TRUSTED_KEYS", ""], capture_output=True)
-                    subprocess.run([str(scripts_cfg), "--file", str(cfg_file), "--set-str", "SYSTEM_REVOCATION_KEYS", ""], capture_output=True)
+                sanitize_kernel_config(scripts_cfg, cfg_file)
                 res = subprocess.run(make_cmd + ["olddefconfig"])
             else:
                 out("No config specified or found; running defconfig...")
                 res = subprocess.run(make_cmd + ["defconfig"])
+                sanitize_kernel_config(scripts_cfg, cfg_file)
             if res.returncode != 0:
                 error("Failed to generate kernel configuration")
                 return None
+        else:
+            sanitize_kernel_config(scripts_cfg, cfg_file)
+            subprocess.run(make_cmd + ["olddefconfig"])
 
         # Step 2: Determine kernel release string
         res = subprocess.run(make_cmd + ["-s", "kernelrelease"], capture_output=True, text=True)

@@ -11,6 +11,7 @@ from mama.builder import (
     check_kernel_build_dependencies,
     compile_and_install_kernel,
     deploy_kernel_to_rootfs,
+    sanitize_kernel_config,
 )
 
 
@@ -31,6 +32,24 @@ class TestBuilderKernel(unittest.TestCase):
     def test_check_dependencies_missing(self, mock_which):
         with self.assertRaises(SystemExit):
             check_kernel_build_dependencies()
+
+    @patch("mama.builder.subprocess.run")
+    def test_sanitize_kernel_config(self, mock_run):
+        scripts_cfg = self.root_dir / "scripts_config"
+        scripts_cfg.write_text("#!/bin/sh\n", encoding="utf-8")
+        cfg_file = self.root_dir / ".config"
+        cfg_file.write_text("CONFIG_FOO=y\n", encoding="utf-8")
+
+        sanitize_kernel_config(scripts_cfg, cfg_file)
+
+        self.assertEqual(mock_run.call_count, 3)
+        commands = [c[0][0] for c in mock_run.call_args_list]
+        # Check SYSTEM_TRUSTED_KEYS
+        self.assertTrue(any("SYSTEM_TRUSTED_KEYS" in cmd and "" in cmd for cmd in commands))
+        # Check SYSTEM_REVOCATION_KEYS
+        self.assertTrue(any("SYSTEM_REVOCATION_KEYS" in cmd and "" in cmd for cmd in commands))
+        # Check MODULE_SIG_KEY undefine
+        self.assertTrue(any("--undefine" in cmd and "MODULE_SIG_KEY" in cmd for cmd in commands))
 
     @patch("mama.builder.run_os_build_script")
     @patch("mama.machine.Machine.get_by_name")
