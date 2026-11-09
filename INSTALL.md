@@ -48,7 +48,7 @@ sudo zypper install -y python3-kiwi
 # Package manager for building Fedora appliances (optional)
 sudo zypper install -y dnf5
 
-# Linux kernel build dependencies (optional, for 'mama build-os --kernel-repo')
+# Linux kernel build dependencies (optional, for 'mama build-os --kernel-repo' and 'mama install-kernel')
 sudo zypper install -y make gcc flex bison bc libelf-devel openssl-devel
 ```
 
