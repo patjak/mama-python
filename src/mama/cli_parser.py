@@ -215,6 +215,7 @@ def setup_cli_parser() -> argparse.ArgumentParser:
     p_build.add_argument("--kernel-repo", dest="kernel_repo", type=str, default=None, help="Path to Linux kernel git repository to compile and install")
     p_build.add_argument("--kernel-branch", "--kernel-ref", dest="kernel_branch", type=str, default=None, help="Git branch, tag, or commit to build (optional)")
     p_build.add_argument("--kernel-config", dest="kernel_config", type=str, default=None, help="Kernel configuration (.config file or make target like defconfig, optional)")
+    p_build.add_argument("--clean", action="store_true", help="Perform a clean rebuild instead of an incremental build")
 
     p_run_script = subparsers.add_parser("run-os-build-script", parents=[parent_parser], help="Run local OS build script", formatter_class=HELP_FORMATTER)
     p_run_script_arch = p_run_script.add_argument("arch", help="Architecture")
@@ -224,6 +225,7 @@ def setup_cli_parser() -> argparse.ArgumentParser:
     p_run_script.add_argument("--kernel-repo", dest="kernel_repo", type=str, default=None, help="Path to Linux kernel git repository to compile and install")
     p_run_script.add_argument("--kernel-branch", "--kernel-ref", dest="kernel_branch", type=str, default=None, help="Git branch, tag, or commit to build (optional)")
     p_run_script.add_argument("--kernel-config", dest="kernel_config", type=str, default=None, help="Kernel configuration (.config file or make target like defconfig, optional)")
+    p_run_script.add_argument("--clean", action="store_true", help="Perform a clean rebuild instead of an incremental build")
 
     p_install = subparsers.add_parser("install-os", parents=[parent_parser], help="Install OS to a machine", formatter_class=HELP_FORMATTER)
     p_install_mach = p_install.add_argument("machine", help="Target machine")
@@ -241,6 +243,7 @@ def setup_cli_parser() -> argparse.ArgumentParser:
     p_install_k.add_argument("--kernel-branch", "--kernel-ref", dest="kernel_branch", type=str, default=None, help="Git branch, tag, or commit to build (optional)")
     p_install_k.add_argument("--kernel-config", dest="kernel_config", type=str, default=None, help="Kernel configuration (.config file or make target like defconfig, optional)")
     p_install_k.add_argument("--no-set-default", dest="no_set_default", action="store_true", help="Do not set the newly installed kernel as the default for the machine")
+    p_install_k.add_argument("--clean", action="store_true", help="Perform a clean rebuild instead of an incremental build")
 
     p_del_os = subparsers.add_parser("delete-os", parents=[parent_parser], help="Delete an OS installed on a machine", formatter_class=HELP_FORMATTER)
     p_del_os_mach = p_del_os.add_argument("machine", help="Target machine")

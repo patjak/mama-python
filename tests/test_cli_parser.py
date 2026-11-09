@@ -117,6 +117,7 @@ class TestCliParser(unittest.TestCase):
             "--kernel-repo", "/home/user/linux.git",
             "--kernel-branch", "v6.12",
             "--kernel-config", "defconfig",
+            "--clean",
         ])
         self.assertEqual(args.command, "build-os")
         self.assertEqual(args.arch, "x86_64")
@@ -125,6 +126,7 @@ class TestCliParser(unittest.TestCase):
         self.assertEqual(args.kernel_repo, "/home/user/linux.git")
         self.assertEqual(args.kernel_branch, "v6.12")
         self.assertEqual(args.kernel_config, "defconfig")
+        self.assertTrue(args.clean)
 
         # Also test alias --kernel-ref
         args_ref = self.parser.parse_args([
@@ -133,6 +135,7 @@ class TestCliParser(unittest.TestCase):
             "--kernel-ref", "my-feature-branch",
         ])
         self.assertEqual(args_ref.kernel_branch, "my-feature-branch")
+        self.assertFalse(args_ref.clean)
 
     def test_parse_run_os_build_script_with_kernel_options(self):
         args = self.parser.parse_args([
@@ -140,6 +143,7 @@ class TestCliParser(unittest.TestCase):
             "--kernel-repo", "/home/user/linux.git",
             "--kernel-branch", "main",
             "--kernel-config", "/path/to/.config",
+            "--clean",
         ])
         self.assertEqual(args.command, "run-os-build-script")
         self.assertEqual(args.arch, "x86_64")
@@ -147,6 +151,7 @@ class TestCliParser(unittest.TestCase):
         self.assertEqual(args.kernel_repo, "/home/user/linux.git")
         self.assertEqual(args.kernel_branch, "main")
         self.assertEqual(args.kernel_config, "/path/to/.config")
+        self.assertTrue(args.clean)
 
     def test_parse_install_kernel_options(self):
         args = self.parser.parse_args([
@@ -155,6 +160,7 @@ class TestCliParser(unittest.TestCase):
             "--kernel-branch", "v6.12",
             "--kernel-config", "defconfig",
             "--no-set-default",
+            "--clean",
         ])
         self.assertEqual(args.command, "install-kernel")
         self.assertEqual(args.machine, "box1")
@@ -162,6 +168,7 @@ class TestCliParser(unittest.TestCase):
         self.assertEqual(args.kernel_branch, "v6.12")
         self.assertEqual(args.kernel_config, "defconfig")
         self.assertTrue(args.no_set_default)
+        self.assertTrue(args.clean)
 
         # Default options
         args_default = self.parser.parse_args([
@@ -174,6 +181,7 @@ class TestCliParser(unittest.TestCase):
         self.assertIsNone(args_default.kernel_branch)
         self.assertIsNone(args_default.kernel_config)
         self.assertFalse(args_default.no_set_default)
+        self.assertFalse(args_default.clean)
 
     def test_generate_machines_table(self):
         from unittest.mock import patch

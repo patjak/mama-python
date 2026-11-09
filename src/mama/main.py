@@ -123,6 +123,7 @@ def main() -> None:
             kernel_repo=getattr(args, "kernel_repo", None),
             kernel_branch=getattr(args, "kernel_branch", None),
             kernel_config=getattr(args, "kernel_config", None),
+            clean=getattr(args, "clean", False),
         )
 
     elif args.command == "run-os-build-script":
@@ -133,6 +134,7 @@ def main() -> None:
             kernel_repo=getattr(args, "kernel_repo", None),
             kernel_branch=getattr(args, "kernel_branch", None),
             kernel_config=getattr(args, "kernel_config", None),
+            clean=getattr(args, "clean", False),
         )
 
     elif args.command == "install-os":
@@ -150,6 +152,7 @@ def main() -> None:
             kernel_branch=getattr(args, "kernel_branch", None),
             kernel_config=getattr(args, "kernel_config", None),
             no_set_default=getattr(args, "no_set_default", False),
+            clean=getattr(args, "clean", False),
         )
 
     elif args.command == "delete-os":

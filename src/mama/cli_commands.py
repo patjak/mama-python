@@ -668,6 +668,7 @@ def cmd_install_kernel(
     kernel_branch: Optional[str] = None,
     kernel_config: Optional[str] = None,
     no_set_default: bool = False,
+    clean: bool = False,
 ) -> None:
     mach = select_machine(machine)
     if not isinstance(mach, Machine):
@@ -697,6 +698,7 @@ def cmd_install_kernel(
             arch=arch,
             kernel_branch=kernel_branch,
             kernel_config=kernel_config,
+            clean=clean,
         )
 
     if not kver:

@@ -78,6 +78,7 @@ class TestBuilderKernel(unittest.TestCase):
             kernel_repo="/path/to/linux.git",
             kernel_branch="v6.12",
             kernel_config="defconfig",
+            clean=False,
         )
 
     @patch("mama.builder.check_kernel_build_dependencies")
@@ -125,9 +126,10 @@ class TestBuilderKernel(unittest.TestCase):
         target_root = self.root_dir / "target_root"
         target_root.mkdir()
 
-        # git rev-parse succeeds (0), git checkout fails (1)
+        # git rev-parse is-inside-work-tree succeeds (0), rev-parse HEAD returns current branch (0), git checkout fails (1)
         mock_run.side_effect = [
             MagicMock(returncode=0),
+            MagicMock(returncode=0, stdout="main\n"),
             MagicMock(returncode=1, stderr="error: pathspec 'v99.0' did not match"),
         ]
 
@@ -266,6 +268,57 @@ class TestBuilderKernel(unittest.TestCase):
     @patch("mama.builder.Util.is_root", return_value=True)
     @patch("mama.builder.check_kernel_build_dependencies")
     @patch("mama.builder.subprocess.run")
+    def test_compile_and_install_kernel_clean_recreates_build_dir(self, mock_run, mock_deps, mock_root):
+        repo_dir = self.root_dir / "linux_repo_clean"
+        repo_dir.mkdir()
+        (repo_dir / "Makefile").write_text("all:\n", encoding="utf-8")
+
+        target_root = self.root_dir / "target_root_clean"
+        target_boot = target_root / "boot"
+        target_boot.mkdir(parents=True)
+
+        ran_commands = []
+
+        def run_side_effect(cmd, *args, **kwargs):
+            cmd_list = [str(c) for c in cmd]
+            ran_commands.append(cmd_list)
+            if "rev-parse" in cmd_list or "defconfig" in cmd_list:
+                return MagicMock(returncode=0)
+            if "kernelrelease" in cmd_list:
+                return MagicMock(returncode=0, stdout="6.12.0-clean\n")
+            if any("-j" in str(c) for c in cmd_list):
+                for c in cmd_list:
+                    if str(c).startswith("O="):
+                        bdir = pathlib.Path(str(c)[2:])
+                        (bdir / "arch" / "x86" / "boot").mkdir(parents=True, exist_ok=True)
+                        (bdir / "arch" / "x86" / "boot" / "bzImage").write_bytes(b"IMAGE")
+                        (bdir / "System.map").write_bytes(b"MAP")
+                return MagicMock(returncode=0)
+            if "modules_install" in cmd_list:
+                return MagicMock(returncode=0)
+            if cmd_list[0] == "cp":
+                src = pathlib.Path(cmd_list[1])
+                dst = pathlib.Path(cmd_list[2])
+                if src.exists():
+                    dst.write_bytes(src.read_bytes())
+                return MagicMock(returncode=0)
+            return MagicMock(returncode=0)
+
+        mock_run.side_effect = run_side_effect
+
+        kver = compile_and_install_kernel(
+            str(repo_dir),
+            target_root,
+            "x86_64",
+            clean=True,
+        )
+
+        self.assertEqual(kver, "6.12.0-clean")
+        self.assertTrue((target_boot / "vmlinuz-6.12.0-clean").exists())
+
+    @patch("mama.builder.Util.is_root", return_value=True)
+    @patch("mama.builder.check_kernel_build_dependencies")
+    @patch("mama.builder.subprocess.run")
     def test_compile_and_install_kernel_arm64(self, mock_run, mock_deps, mock_root):
         repo_dir = self.root_dir / "linux_repo_arm"
         repo_dir.mkdir()
@@ -358,12 +411,16 @@ class TestBuilderKernel(unittest.TestCase):
             str(repo_dir),
             target_root,
             "x86_64",
+            clean=True,
         )
 
         self.assertEqual(kver, "6.12.0-intree")
         # In-tree build should not contain O= parameter
         make_compile = [c for c in ran_commands if any("-j" in x for x in c)][0]
         self.assertFalse(any(x.startswith("O=") for x in make_compile))
+        # clean=True should invoke make clean
+        clean_calls = [c for c in ran_commands if "clean" in c]
+        self.assertTrue(len(clean_calls) > 0)
 
     @patch("mama.builder.Util.is_root", return_value=True)
     @patch("mama.builder.check_kernel_build_dependencies")

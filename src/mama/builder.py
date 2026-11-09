@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import os
 import pathlib
 import shutil
@@ -61,6 +62,7 @@ def build_os(
     kernel_repo: Optional[str] = None,
     kernel_branch: Optional[str] = None,
     kernel_config: Optional[str] = None,
+    clean: bool = False,
 ) -> None:
     """Build a deployable OS locally or delegate to a designated worker/builder machine."""
     if not Arch.is_buildable(arch):
@@ -79,6 +81,7 @@ def build_os(
             kernel_repo=kernel_repo,
             kernel_branch=kernel_branch,
             kernel_config=kernel_config,
+            clean=clean,
         )
         return
 
@@ -94,7 +97,7 @@ def build_os(
     sudo_prefix = [] if Util.is_root() else ["sudo"]
 
     if mama_arch == arch and builder_mach.only_vm:
-        run_os_build_script(arch, os_name, packages=packages)
+        run_os_build_script(arch, os_name, packages=packages, clean=clean)
     else:
         cmd = sudo_prefix + ["mama", "job", "os-builder", "run", builder_mach.name, arch, os_name]
         if packages:
@@ -209,6 +212,7 @@ def compile_and_install_kernel(
     arch: str,
     kernel_branch: Optional[str] = None,
     kernel_config: Optional[str] = None,
+    clean: bool = False,
 ) -> Optional[str]:
     """Compile Linux kernel from git repository and install modules and boot files into target_rootfs."""
     check_kernel_build_dependencies()
@@ -229,15 +233,21 @@ def compile_and_install_kernel(
         return None
 
     if kernel_branch:
-        out(f"Checking out '{kernel_branch}' in {repo_path}...")
-        co = subprocess.run(
-            ["git", "-C", str(repo_path), "checkout", kernel_branch],
+        cur_branch = subprocess.run(
+            ["git", "-C", str(repo_path), "rev-parse", "--abbrev-ref", "HEAD"],
             capture_output=True,
             text=True,
-        )
-        if co.returncode != 0:
-            error(f"Failed to checkout ref '{kernel_branch}' in {repo_path}:\n{co.stderr.strip()}")
-            return None
+        ).stdout.strip()
+        if cur_branch != kernel_branch:
+            out(f"Checking out '{kernel_branch}' in {repo_path}...")
+            co = subprocess.run(
+                ["git", "-C", str(repo_path), "checkout", kernel_branch],
+                capture_output=True,
+                text=True,
+            )
+            if co.returncode != 0:
+                error(f"Failed to checkout ref '{kernel_branch}' in {repo_path}:\n{co.stderr.strip()}")
+                return None
 
     if not (repo_path / "Makefile").is_file():
         error(f"'{repo_path}' does not contain a Linux kernel Makefile")
@@ -249,19 +259,25 @@ def compile_and_install_kernel(
     if is_in_tree:
         build_dir = repo_path
         make_cmd = ["make", f"-C{repo_path}", f"ARCH={karch}"]
-        cleanup_build_dir = False
+        if clean:
+            out(f"Cleaning in-tree build directory: {build_dir}")
+            subprocess.run(make_cmd + ["clean"])
     else:
         kbuild_root = pathlib.Path(config.MAMA_PATH) / "storage" / "kbuild"
+        repo_hash = hashlib.sha256(str(repo_path).encode("utf-8")).hexdigest()[:8]
+        dir_name = f"{repo_path.name}-{repo_hash}-{arch}"
         try:
             kbuild_root.mkdir(parents=True, exist_ok=True)
-            build_dir = kbuild_root / f"mama-kbuild-{arch}-{os.getpid()}"
-            build_dir.mkdir(parents=True, exist_ok=True)
+            build_dir = kbuild_root / dir_name
         except OSError:
-            build_dir = pathlib.Path(f"/tmp/mama-kbuild-{arch}-{os.getpid()}")
-            build_dir.mkdir(parents=True, exist_ok=True)
+            build_dir = pathlib.Path(f"/tmp/mama-kbuild-{dir_name}")
 
+        if clean and build_dir.exists():
+            out(f"Cleaning build directory: {build_dir}")
+            shutil.rmtree(build_dir, ignore_errors=True)
+
+        build_dir.mkdir(parents=True, exist_ok=True)
         make_cmd = ["make", f"-C{repo_path}", f"O={build_dir}", f"ARCH={karch}"]
-        cleanup_build_dir = True
 
     console = Console()
     sudo_prefix = [] if Util.is_root() else ["sudo"]
@@ -300,8 +316,9 @@ def compile_and_install_kernel(
                 error("Failed to generate kernel configuration")
                 return None
         else:
-            sanitize_kernel_config(scripts_cfg, cfg_file)
-            subprocess.run(make_cmd + ["olddefconfig"])
+            if clean:
+                sanitize_kernel_config(scripts_cfg, cfg_file)
+                subprocess.run(make_cmd + ["olddefconfig"])
 
         # Step 2: Determine kernel release string
         res = subprocess.run(make_cmd + ["-s", "kernelrelease"], capture_output=True, text=True)
@@ -371,11 +388,8 @@ def compile_and_install_kernel(
 
         return custom_kver
 
-    finally:
-        if cleanup_build_dir and build_dir.exists():
-            shutil.rmtree(build_dir, ignore_errors=True)
-            if build_dir.exists():
-                subprocess.run(sudo_prefix + ["rm", "-Rf", str(build_dir)])
+    except Exception:
+        raise
 
 
 def deploy_kernel_to_rootfs(
@@ -384,6 +398,7 @@ def deploy_kernel_to_rootfs(
     arch: str,
     kernel_branch: Optional[str] = None,
     kernel_config: Optional[str] = None,
+    clean: bool = False,
 ) -> Optional[str]:
     """Compile and install custom kernel into target_rootfs, generate initramfs with dracut, and set permissions."""
     custom_kver = compile_and_install_kernel(
@@ -392,6 +407,7 @@ def deploy_kernel_to_rootfs(
         arch=arch,
         kernel_branch=kernel_branch,
         kernel_config=kernel_config,
+        clean=clean,
     )
     if not custom_kver:
         return None
@@ -437,6 +453,7 @@ def run_os_build_script(
     kernel_repo: Optional[str] = None,
     kernel_branch: Optional[str] = None,
     kernel_config: Optional[str] = None,
+    clean: bool = False,
 ) -> None:
     """Execute local Kiwi-ng build, mount proc/sys, chroot dracut initramfs generation, and install authorized_keys."""
     packages_list = [f"--add-package={p}" for p in packages.split()]
@@ -514,6 +531,7 @@ def run_os_build_script(
                 arch=arch,
                 kernel_branch=kernel_branch,
                 kernel_config=kernel_config,
+                clean=clean,
             )
             if not custom_kver:
                 error("Custom kernel build failed. Aborting OS build.")
