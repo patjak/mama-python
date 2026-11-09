@@ -123,6 +123,61 @@ class TestBuilderKernel(unittest.TestCase):
     @patch("mama.builder.Util.is_root", return_value=True)
     @patch("mama.builder.check_kernel_build_dependencies")
     @patch("mama.builder.subprocess.run")
+    def test_compile_checkout_before_makefile_check(self, mock_run, mock_deps, mock_root):
+        repo_dir = self.root_dir / "linux_repo_no_initial_makefile"
+        repo_dir.mkdir()
+        # No Makefile initially! (e.g. on a templates branch)
+        target_root = self.root_dir / "target_root"
+        target_boot = target_root / "boot"
+        target_boot.mkdir(parents=True)
+        (target_boot / "config-6.4.0-default").write_text("CONFIG_XYZ=y\n", encoding="utf-8")
+
+        def run_side_effect(cmd, *args, **kwargs):
+            cmd_list = [str(c) for c in cmd]
+            if "rev-parse" in cmd_list:
+                return MagicMock(returncode=0)
+            if "checkout" in cmd_list:
+                # Checkout brings in the Makefile!
+                (repo_dir / "Makefile").write_text("all:\n", encoding="utf-8")
+                return MagicMock(returncode=0)
+            if "olddefconfig" in cmd_list or "defconfig" in cmd_list:
+                return MagicMock(returncode=0)
+            if "kernelrelease" in cmd_list:
+                return MagicMock(returncode=0, stdout="6.12.0-checkout-order+\n")
+            if any("-j" in str(c) for c in cmd_list):
+                for c in cmd_list:
+                    if str(c).startswith("O="):
+                        bdir = pathlib.Path(str(c)[2:])
+                        (bdir / "arch" / "x86" / "boot").mkdir(parents=True, exist_ok=True)
+                        (bdir / "arch" / "x86" / "boot" / "bzImage").write_bytes(b"KERNEL_IMAGE")
+                        (bdir / "System.map").write_bytes(b"SYSTEM_MAP")
+                        (bdir / ".config").write_bytes(b"CONFIG")
+                return MagicMock(returncode=0)
+            if "modules_install" in cmd_list:
+                return MagicMock(returncode=0)
+            if cmd_list[0] == "cp":
+                src = pathlib.Path(cmd_list[1])
+                dst = pathlib.Path(cmd_list[2])
+                if src.exists():
+                    dst.write_bytes(src.read_bytes())
+                return MagicMock(returncode=0)
+            return MagicMock(returncode=0)
+
+        mock_run.side_effect = run_side_effect
+
+        kver = compile_and_install_kernel(
+            str(repo_dir),
+            target_root,
+            "x86_64",
+            kernel_branch="drm-misc-next",
+        )
+
+        self.assertEqual(kver, "6.12.0-checkout-order+")
+        self.assertTrue((target_boot / "vmlinuz-6.12.0-checkout-order+").exists())
+
+    @patch("mama.builder.Util.is_root", return_value=True)
+    @patch("mama.builder.check_kernel_build_dependencies")
+    @patch("mama.builder.subprocess.run")
     def test_compile_and_install_kernel_success_x86_64(self, mock_run, mock_deps, mock_root):
         repo_dir = self.root_dir / "linux_repo"
         repo_dir.mkdir()

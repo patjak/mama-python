@@ -219,10 +219,6 @@ def compile_and_install_kernel(
         error(f"'{repo_path}' is not a valid git repository")
         return None
 
-    if not (repo_path / "Makefile").is_file():
-        error(f"'{repo_path}' does not contain a Linux kernel Makefile")
-        return None
-
     if kernel_branch:
         out(f"Checking out '{kernel_branch}' in {repo_path}...")
         co = subprocess.run(
@@ -233,6 +229,10 @@ def compile_and_install_kernel(
         if co.returncode != 0:
             error(f"Failed to checkout ref '{kernel_branch}' in {repo_path}:\n{co.stderr.strip()}")
             return None
+
+    if not (repo_path / "Makefile").is_file():
+        error(f"'{repo_path}' does not contain a Linux kernel Makefile")
+        return None
 
     is_in_tree = (repo_path / ".config").exists() or (repo_path / "include" / "config").exists()
     karch = KERNEL_ARCH_MAP.get(arch, arch)
