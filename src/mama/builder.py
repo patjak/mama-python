@@ -6,6 +6,7 @@ import pathlib
 import shutil
 import socket
 import subprocess
+import time
 from typing import Optional, Union
 import xml.etree.ElementTree as ET
 
@@ -62,22 +63,11 @@ def build_os(
     kernel_config: Optional[str] = None,
 ) -> None:
     """Build a deployable OS locally or delegate to a designated worker/builder machine."""
-    if isinstance(builder, Machine):
-        builder_mach = builder
-    else:
-        builder_mach = Machine.get_by_name(str(builder)) or Machine.find_by_mac(str(builder))
-
-    if not isinstance(builder_mach, Machine):
-        fatal(f"Invalid builder machine: {builder}")
-
     if not Arch.is_buildable(arch):
         fatal(f"Invalid architecture: {arch}")
 
     if not Os.is_buildable(arch, os_name):
         fatal(f"Invalid os: {arch}/{os_name}")
-
-    mama_arch = subprocess.check_output(["uname", "-p"], text=True).strip()
-    sudo_prefix = [] if Util.is_root() else ["sudo"]
 
     if kernel_repo:
         # Custom kernel repository must be built locally on the MAMA server
@@ -90,7 +80,20 @@ def build_os(
             kernel_branch=kernel_branch,
             kernel_config=kernel_config,
         )
-    elif mama_arch == arch and builder_mach.only_vm:
+        return
+
+    if isinstance(builder, Machine):
+        builder_mach = builder
+    else:
+        builder_mach = Machine.get_by_name(str(builder)) or Machine.find_by_mac(str(builder))
+
+    if not isinstance(builder_mach, Machine):
+        fatal(f"Invalid builder machine: {builder}")
+
+    mama_arch = subprocess.check_output(["uname", "-p"], text=True).strip()
+    sudo_prefix = [] if Util.is_root() else ["sudo"]
+
+    if mama_arch == arch and builder_mach.only_vm:
         run_os_build_script(arch, os_name, packages=packages)
     else:
         cmd = sudo_prefix + ["mama", "job", "os-builder", "run", builder_mach.name, arch, os_name]
@@ -169,6 +172,187 @@ def check_required_packagemanager(desc: pathlib.Path) -> None:
         )
 
 
+KERNEL_ARCH_MAP = {
+    "x86_64": "x86_64",
+    "aarch64": "arm64",
+    "arm64": "arm64",
+    "ppc64le": "powerpc",
+    "riscv64": "riscv",
+}
+
+
+def check_kernel_build_dependencies() -> None:
+    """Verify that essential host tools for compiling the Linux kernel are present."""
+    missing = []
+    for tool in ["make", "gcc", "flex", "bison", "bc"]:
+        if not shutil.which(tool):
+            missing.append(tool)
+    if missing:
+        fatal(
+            f"Missing host tools required to compile Linux kernel: {', '.join(missing)}\n"
+            f"Please install build tools on the host (e.g. sudo zypper install {' '.join(missing)} libelf-devel openssl-devel)"
+        )
+
+
+def compile_and_install_kernel(
+    repo_path_str: str,
+    target_rootfs: pathlib.Path,
+    arch: str,
+    kernel_branch: Optional[str] = None,
+    kernel_config: Optional[str] = None,
+) -> Optional[str]:
+    """Compile Linux kernel from git repository and install modules and boot files into target_rootfs."""
+    check_kernel_build_dependencies()
+
+    repo_path = pathlib.Path(repo_path_str).resolve()
+    if not repo_path.is_dir():
+        error(f"Kernel repository path does not exist or is not a directory: {repo_path}")
+        return None
+
+    # Verify that it is a git repository
+    git_check = subprocess.run(
+        ["git", "-C", str(repo_path), "rev-parse", "--is-inside-work-tree"],
+        capture_output=True,
+        text=True,
+    )
+    if git_check.returncode != 0:
+        error(f"'{repo_path}' is not a valid git repository")
+        return None
+
+    if not (repo_path / "Makefile").is_file():
+        error(f"'{repo_path}' does not contain a Linux kernel Makefile")
+        return None
+
+    if kernel_branch:
+        out(f"Checking out '{kernel_branch}' in {repo_path}...")
+        co = subprocess.run(
+            ["git", "-C", str(repo_path), "checkout", kernel_branch],
+            capture_output=True,
+            text=True,
+        )
+        if co.returncode != 0:
+            error(f"Failed to checkout ref '{kernel_branch}' in {repo_path}:\n{co.stderr.strip()}")
+            return None
+
+    is_in_tree = (repo_path / ".config").exists() or (repo_path / "include" / "config").exists()
+    karch = KERNEL_ARCH_MAP.get(arch, arch)
+
+    if is_in_tree:
+        build_dir = repo_path
+        make_cmd = ["make", f"-C{repo_path}", f"ARCH={karch}"]
+        cleanup_build_dir = False
+    else:
+        build_dir = pathlib.Path(f"/dev/shm/mama-kbuild-{arch}-{os.getpid()}")
+        build_dir.mkdir(parents=True, exist_ok=True)
+        make_cmd = ["make", f"-C{repo_path}", f"O={build_dir}", f"ARCH={karch}"]
+        cleanup_build_dir = True
+
+    console = Console()
+    sudo_prefix = [] if Util.is_root() else ["sudo"]
+
+    try:
+        # Step 1: Configure the kernel
+        cfg_file = build_dir / ".config"
+        if kernel_config:
+            kcfg_path = pathlib.Path(kernel_config)
+            if kcfg_path.is_file():
+                out(f"Using custom kernel config file: {kcfg_path}")
+                shutil.copy(kcfg_path, cfg_file)
+                res = subprocess.run(make_cmd + ["olddefconfig"])
+            else:
+                out(f"Configuring kernel with target '{kernel_config}'...")
+                res = subprocess.run(make_cmd + [kernel_config])
+            if res.returncode != 0:
+                error(f"Failed to configure kernel with config '{kernel_config}'")
+                return None
+        elif not cfg_file.exists():
+            stock_configs = list((target_rootfs / "boot").glob("config-*"))
+            if stock_configs:
+                out(f"Reusing stock OS kernel config: {stock_configs[0].name}")
+                shutil.copy(stock_configs[0], cfg_file)
+                scripts_cfg = repo_path / "scripts" / "config"
+                if scripts_cfg.is_file() and os.access(scripts_cfg, os.X_OK):
+                    subprocess.run([str(scripts_cfg), "--file", str(cfg_file), "--set-str", "SYSTEM_TRUSTED_KEYS", ""], capture_output=True)
+                    subprocess.run([str(scripts_cfg), "--file", str(cfg_file), "--set-str", "SYSTEM_REVOCATION_KEYS", ""], capture_output=True)
+                res = subprocess.run(make_cmd + ["olddefconfig"])
+            else:
+                out("No config specified or found; running defconfig...")
+                res = subprocess.run(make_cmd + ["defconfig"])
+            if res.returncode != 0:
+                error("Failed to generate kernel configuration")
+                return None
+
+        # Step 2: Determine kernel release string
+        res = subprocess.run(make_cmd + ["-s", "kernelrelease"], capture_output=True, text=True)
+        custom_kver = res.stdout.strip()
+        if res.returncode != 0 or not custom_kver:
+            error(f"Failed to determine kernel release version: {res.stderr.strip()}")
+            return None
+
+        # Step 3: Compile kernel and modules
+        nproc = str(os.cpu_count() or 4)
+        with console.status(f"[bold cyan]Compiling custom Linux kernel {custom_kver} ({nproc} cores)...[/bold cyan]"):
+            res = subprocess.run(make_cmd + [f"-j{nproc}"])
+        if res.returncode != 0:
+            error("Failed to compile custom kernel")
+            return None
+
+        # Step 4: Install modules into target rootfs
+        with console.status(f"[bold cyan]Installing kernel modules for {custom_kver}...[/bold cyan]"):
+            res = subprocess.run(sudo_prefix + make_cmd + [f"INSTALL_MOD_PATH={target_rootfs}", "modules_install"])
+        if res.returncode != 0:
+            error("Failed to install kernel modules into rootfs")
+            return None
+
+        # Step 5: Install kernel image, System.map, and config into target rootfs /boot
+        boot_dir = target_rootfs / "boot"
+        subprocess.run(sudo_prefix + ["mkdir", "-p", str(boot_dir)], check=True)
+
+        if arch in ("aarch64", "arm64"):
+            img_candidate = build_dir / "arch" / "arm64" / "boot" / "Image"
+            target_img_name = f"Image-{custom_kver}"
+        elif arch == "ppc64le":
+            img_candidate = build_dir / "vmlinux"
+            target_img_name = f"vmlinux-{custom_kver}"
+        else:
+            img_candidate = build_dir / "arch" / "x86" / "boot" / "bzImage"
+            target_img_name = f"vmlinuz-{custom_kver}"
+
+        if not img_candidate.is_file():
+            fallbacks = [
+                build_dir / "arch" / "x86" / "boot" / "bzImage",
+                build_dir / "arch" / "arm64" / "boot" / "Image",
+                build_dir / "vmlinux",
+            ]
+            for fb in fallbacks:
+                if fb.is_file():
+                    img_candidate = fb
+                    break
+
+        if not img_candidate.is_file():
+            error(f"Compiled kernel image not found in {build_dir}")
+            return None
+
+        out(f"Installing {img_candidate.name} as {target_img_name}...")
+        res = subprocess.run(sudo_prefix + ["cp", str(img_candidate), str(boot_dir / target_img_name)])
+        if res.returncode != 0:
+            error("Failed to copy kernel image to target /boot")
+            return None
+
+        sys_map = build_dir / "System.map"
+        if sys_map.is_file():
+            subprocess.run(sudo_prefix + ["cp", str(sys_map), str(boot_dir / f"System.map-{custom_kver}")])
+
+        if cfg_file.is_file():
+            subprocess.run(sudo_prefix + ["cp", str(cfg_file), str(boot_dir / f"config-{custom_kver}")])
+
+        return custom_kver
+
+    finally:
+        if cleanup_build_dir and build_dir.exists():
+            subprocess.run(sudo_prefix + ["rm", "-Rf", str(build_dir)])
+
+
 def run_os_build_script(
     arch: str,
     os_name: str,
@@ -226,6 +410,20 @@ def run_os_build_script(
             subprocess.run(sudo_prefix + ["rm", "-Rf", str(tmp_dir)])
             return
 
+        custom_kver = None
+        if kernel_repo:
+            custom_kver = compile_and_install_kernel(
+                repo_path_str=kernel_repo,
+                target_rootfs=tmp_dir,
+                arch=arch,
+                kernel_branch=kernel_branch,
+                kernel_config=kernel_config,
+            )
+            if not custom_kver:
+                error("Custom kernel build failed. Aborting OS build.")
+                subprocess.run(sudo_prefix + ["rm", "-Rf", str(tmp_dir)])
+                return
+
         with console.status("[bold cyan]Mounting procfs and sysfs...[/bold cyan]"):
             pass
 
@@ -236,15 +434,35 @@ def run_os_build_script(
                 subprocess.run(sudo_prefix + ["rm", "-Rf", str(tmp_dir)])
                 return
 
-            kver = config_files[0].name.split("config-", 1)[1]
+            for cfg in sorted(config_files):
+                kver = cfg.name.split("config-", 1)[1]
+                if custom_kver and kver == custom_kver:
+                    continue  # Generate custom kernel last to ensure newest timestamp
 
-            with console.status(f"[bold cyan]Generating initramfs with dracut (kernel {kver})...[/bold cyan]"):
-                res = subprocess.run(sudo_prefix + ["chroot", str(tmp_dir), "dracut", "-f", "--kver", kver])
+                with console.status(f"[bold cyan]Generating initramfs with dracut (kernel {kver})...[/bold cyan]"):
+                    res = subprocess.run(sudo_prefix + ["chroot", str(tmp_dir), "dracut", "-f", f"/boot/initrd-{kver}", "--kver", kver])
 
-            if res.returncode != 0:
-                error("Failed to run dracut -f inside chroot")
-                subprocess.run(sudo_prefix + ["rm", "-Rf", str(tmp_dir)])
-                return
+                if res.returncode != 0:
+                    error(f"Failed to run dracut -f for {kver} inside chroot")
+                    subprocess.run(sudo_prefix + ["rm", "-Rf", str(tmp_dir)])
+                    return
+
+            if custom_kver:
+                with console.status(f"[bold cyan]Generating initramfs with dracut (custom kernel {custom_kver})...[/bold cyan]"):
+                    res = subprocess.run(sudo_prefix + ["chroot", str(tmp_dir), "dracut", "-f", f"/boot/initrd-{custom_kver}", "--kver", custom_kver])
+
+                if res.returncode != 0:
+                    error(f"Failed to run dracut -f for custom kernel {custom_kver} inside chroot")
+                    subprocess.run(sudo_prefix + ["rm", "-Rf", str(tmp_dir)])
+                    return
+
+                custom_initrd = tmp_dir / "boot" / f"initrd-{custom_kver}"
+                if custom_initrd.exists():
+                    try:
+                        t = time.time() + 5
+                        os.utime(custom_initrd, (t, t))
+                    except OSError:
+                        subprocess.run(sudo_prefix + ["touch", str(custom_initrd)])
 
         res = subprocess.run(sudo_prefix + ["rm", "-Rf", str(target)])
         if res.returncode != 0:
@@ -261,12 +479,13 @@ def run_os_build_script(
             subprocess.run(sudo_prefix + ["rm", "-Rf", str(tmp_dir)])
             return
 
-        initrd_files = list((target / "boot").glob("initrd-*"))
-        if initrd_files:
-            chmod_args = [str(f) for f in initrd_files]
-            res = subprocess.run(sudo_prefix + ["chmod", "644"] + chmod_args)
-            if res.returncode != 0:
-                fatal("Failed to change permission on initrd")
+        if (target / "boot").is_dir():
+            boot_files = [f for f in (target / "boot").iterdir() if f.is_file()]
+            if boot_files:
+                chmod_args = [str(f) for f in boot_files]
+                res = subprocess.run(sudo_prefix + ["chmod", "644"] + chmod_args)
+                if res.returncode != 0:
+                    fatal("Failed to change permission on boot files")
 
         auth_keys = pathlib.Path(config.MAMA_PATH) / "authorized_keys"
         res = subprocess.run(sudo_prefix + ["mkdir", "-p", str(target / "root" / ".ssh")])
