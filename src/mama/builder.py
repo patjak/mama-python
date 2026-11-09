@@ -251,8 +251,15 @@ def compile_and_install_kernel(
         make_cmd = ["make", f"-C{repo_path}", f"ARCH={karch}"]
         cleanup_build_dir = False
     else:
-        build_dir = pathlib.Path(f"/dev/shm/mama-kbuild-{arch}-{os.getpid()}")
-        build_dir.mkdir(parents=True, exist_ok=True)
+        kbuild_root = pathlib.Path(config.MAMA_PATH) / "storage" / "kbuild"
+        try:
+            kbuild_root.mkdir(parents=True, exist_ok=True)
+            build_dir = kbuild_root / f"mama-kbuild-{arch}-{os.getpid()}"
+            build_dir.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            build_dir = pathlib.Path(f"/tmp/mama-kbuild-{arch}-{os.getpid()}")
+            build_dir.mkdir(parents=True, exist_ok=True)
+
         make_cmd = ["make", f"-C{repo_path}", f"O={build_dir}", f"ARCH={karch}"]
         cleanup_build_dir = True
 
@@ -313,7 +320,9 @@ def compile_and_install_kernel(
 
         # Step 4: Install modules into target rootfs
         out(f"Installing kernel modules for {custom_kver}...")
-        res = subprocess.run(sudo_prefix + make_cmd + [f"INSTALL_MOD_PATH={target_rootfs}", "modules_install"])
+        res = subprocess.run(
+            sudo_prefix + make_cmd + [f"INSTALL_MOD_PATH={target_rootfs}", "modules_install"]
+        )
         if res.returncode != 0:
             error("Failed to install kernel modules into rootfs")
             return None
@@ -364,7 +373,9 @@ def compile_and_install_kernel(
 
     finally:
         if cleanup_build_dir and build_dir.exists():
-            subprocess.run(sudo_prefix + ["rm", "-Rf", str(build_dir)])
+            shutil.rmtree(build_dir, ignore_errors=True)
+            if build_dir.exists():
+                subprocess.run(sudo_prefix + ["rm", "-Rf", str(build_dir)])
 
 
 def deploy_kernel_to_rootfs(

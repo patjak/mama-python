@@ -32,13 +32,13 @@ fi
 
 # 2. Directory Layout Setup in /usr/share/mama
 echo "Setting up directory structure in /usr/share/mama..."
-mkdir -p /usr/share/mama/{machines,os,os-descriptions,jobs,tftp,log,locks}
+mkdir -p /usr/share/mama/{machines,os,os-descriptions,jobs,tftp,log,locks,storage/kbuild}
 
 # 3. Targeted Non-Recursive Permissions
 # Allow group 'mama' to manage SQLite, logs, and OS descriptions while preserving rootfs files in machines/ and os/
 echo "Applying non-recursive permissions on /usr/share/mama..."
-chgrp mama /usr/share/mama /usr/share/mama/log /usr/share/mama/locks /usr/share/mama/os-descriptions
-chmod 2775 /usr/share/mama /usr/share/mama/log /usr/share/mama/locks /usr/share/mama/os-descriptions
+chgrp mama /usr/share/mama /usr/share/mama/log /usr/share/mama/locks /usr/share/mama/os-descriptions /usr/share/mama/storage/kbuild
+chmod 2775 /usr/share/mama /usr/share/mama/log /usr/share/mama/locks /usr/share/mama/os-descriptions /usr/share/mama/storage/kbuild
 
 # Ensure database file exists and is group-writable by group 'mama'
 touch /usr/share/mama/mama.db
