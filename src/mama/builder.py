@@ -291,15 +291,15 @@ def compile_and_install_kernel(
 
         # Step 3: Compile kernel and modules
         nproc = str(os.cpu_count() or 4)
-        with console.status(f"[bold cyan]Compiling custom Linux kernel {custom_kver} ({nproc} cores)...[/bold cyan]"):
-            res = subprocess.run(make_cmd + [f"-j{nproc}"])
+        out(f"Compiling custom Linux kernel {custom_kver} ({nproc} cores)...")
+        res = subprocess.run(make_cmd + [f"-j{nproc}"])
         if res.returncode != 0:
             error("Failed to compile custom kernel")
             return None
 
         # Step 4: Install modules into target rootfs
-        with console.status(f"[bold cyan]Installing kernel modules for {custom_kver}...[/bold cyan]"):
-            res = subprocess.run(sudo_prefix + make_cmd + [f"INSTALL_MOD_PATH={target_rootfs}", "modules_install"])
+        out(f"Installing kernel modules for {custom_kver}...")
+        res = subprocess.run(sudo_prefix + make_cmd + [f"INSTALL_MOD_PATH={target_rootfs}", "modules_install"])
         if res.returncode != 0:
             error("Failed to install kernel modules into rootfs")
             return None
