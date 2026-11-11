@@ -28,7 +28,7 @@ class DnsmasqManager:
             autoexec_path = tftp_dir / "autoexec.ipxe"
             content = (
                 "#!ipxe\n"
-                f"chain http://{http_host}/boot.py?mac=${{mac}} || shell\n"
+                f"chain --replace http://{http_host}/boot.py?mac=${{mac}} || exit 1\n"
             )
             autoexec_path.write_text(content, encoding="utf-8")
             os.chmod(autoexec_path, 0o644)

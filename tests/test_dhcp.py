@@ -19,13 +19,16 @@ class TestDhcp(unittest.TestCase):
 
         self.orig_leases = config.DNSMASQ_LEASES_FILE
         self.orig_db = config.DB_FILE
+        self.orig_tftp = config.TFTP_DIR
         config.DNSMASQ_LEASES_FILE = str(self.leases_file)
         config.DB_FILE = str(self.db_file)
+        config.TFTP_DIR = str(pathlib.Path(self.temp_dir.name) / "tftp")
         MachineRepository.init_db()
 
     def tearDown(self):
         config.DNSMASQ_LEASES_FILE = self.orig_leases
         config.DB_FILE = self.orig_db
+        config.TFTP_DIR = self.orig_tftp
         self.temp_dir.cleanup()
 
     def test_generate_config_contains_core_directives(self):
@@ -57,7 +60,8 @@ class TestDhcp(unittest.TestCase):
         self.assertTrue(autoexec_file.exists())
         ipxe_script = autoexec_file.read_text(encoding="utf-8")
         self.assertTrue(ipxe_script.startswith("#!ipxe"))
-        self.assertIn(f"http://{config.MAMA_HOST}:8080/boot.py?mac=${{mac}}", ipxe_script)
+        self.assertIn(f"chain --replace http://{config.MAMA_HOST}:8080/boot.py?mac=${{mac}} || exit 1", ipxe_script)
+        self.assertNotIn("|| shell", ipxe_script)
 
     def test_get_active_leases(self):
         self.leases_file.write_text(
