@@ -166,6 +166,9 @@ def setup_cli_parser() -> argparse.ArgumentParser:
     p_hist = subparsers.add_parser("history", parents=[parent_parser], help="Show start/stop timing history and logs", formatter_class=HELP_FORMATTER)
     p_hist_mach = p_hist.add_argument("machine", nargs="?", default=False, help="Target machine (optional)")
     p_hist_mach.completer = machine_completer
+    p_hist.add_argument("--clear", action="store_true", help="Clear boot timing history records")
+    p_hist_os = p_hist.add_argument("--os", dest="os_name", default=None, help="Specific OS name (optional)")
+    p_hist_os.completer = os_completer
 
     job_p = subparsers.add_parser("job", parents=[parent_parser], help="Execute job workflows", formatter_class=HELP_FORMATTER)
     job_p.add_argument("job_name", help="Job name")

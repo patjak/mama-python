@@ -524,7 +524,11 @@ def cmd_list_resources() -> None:
     console.print(table)
 
 
-def cmd_history(arg: Union[str, bool, None] = False) -> None:
+def cmd_history(
+    arg: Union[str, bool, None] = False,
+    clear: bool = False,
+    os_name: Optional[str] = None,
+) -> None:
     target_mach: Optional[str] = None
     if arg:
         mach = select_machine(arg)
@@ -532,9 +536,26 @@ def cmd_history(arg: Union[str, bool, None] = False) -> None:
             return
         target_mach = mach.name
 
-    records = MachineRepository.get_boot_history(target_mach)
+    if clear:
+        deleted = MachineRepository.clear_boot_history(target_mach, os_name=os_name)
+        scope = []
+        if target_mach:
+            scope.append(f"machine '{target_mach}'")
+        if os_name:
+            scope.append(f"OS '{os_name}'")
+        scope_str = " and ".join(scope) if scope else "all machines and OSes"
+        out(f"Cleared {deleted} boot history record(s) for {scope_str}.")
+        return
+
+    records = MachineRepository.get_boot_history(target_mach, os_name=os_name)
     if not records:
-        out(f"No boot history recorded{' for ' + target_mach if target_mach else ''}.")
+        filters = []
+        if target_mach:
+            filters.append(f"machine '{target_mach}'")
+        if os_name:
+            filters.append(f"OS '{os_name}'")
+        filter_str = " and ".join(filters)
+        out(f"No boot history recorded{' for ' + filter_str if filter_str else ''}.")
         return
 
     console = Console()

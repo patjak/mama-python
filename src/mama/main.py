@@ -87,7 +87,11 @@ def main() -> None:
         )
 
     elif args.command == "history":
-        cli_commands.cmd_history(arg=args.machine)
+        cli_commands.cmd_history(
+            arg=args.machine,
+            clear=getattr(args, "clear", False),
+            os_name=getattr(args, "os_name", None),
+        )
 
     elif args.command == "job":
         if args.job_action == "prepare":

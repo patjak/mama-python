@@ -468,10 +468,22 @@ class MachineRepository:
         return default_timeout
 
     @classmethod
-    def get_boot_history(cls, machine_name: Optional[str] = None) -> List[dict]:
+    def get_boot_history(
+        cls, machine_name: Optional[str] = None, os_name: Optional[str] = None
+    ) -> List[dict]:
         """Query paired start and stop history records ordered chronologically descending."""
+        clean_os = os_name.strip() if os_name else None
         with cls._get_connection() as conn:
-            if machine_name:
+            if machine_name and clean_os:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM boot_history
+                    WHERE machine_name = ? AND os = ?
+                    ORDER BY timestamp DESC;
+                    """,
+                    (machine_name, clean_os),
+                ).fetchall()
+            elif machine_name:
                 rows = conn.execute(
                     """
                     SELECT * FROM boot_history
@@ -479,6 +491,15 @@ class MachineRepository:
                     ORDER BY timestamp DESC;
                     """,
                     (machine_name,),
+                ).fetchall()
+            elif clean_os:
+                rows = conn.execute(
+                    """
+                    SELECT * FROM boot_history
+                    WHERE os = ?
+                    ORDER BY timestamp DESC;
+                    """,
+                    (clean_os,),
                 ).fetchall()
             else:
                 rows = conn.execute(
@@ -488,6 +509,35 @@ class MachineRepository:
                     """
                 ).fetchall()
             return [dict(r) for r in rows]
+
+    @classmethod
+    def clear_boot_history(
+        cls, machine_name: Optional[str] = None, os_name: Optional[str] = None
+    ) -> int:
+        """Clear boot history records for a machine and/or OS. Returns number of rows deleted."""
+        clean_os = os_name.strip() if os_name else None
+        with cls._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            if machine_name and clean_os:
+                res = conn.execute(
+                    "DELETE FROM boot_history WHERE machine_name = ? AND os = ?;",
+                    (machine_name, clean_os),
+                )
+            elif machine_name:
+                res = conn.execute(
+                    "DELETE FROM boot_history WHERE machine_name = ?;",
+                    (machine_name,),
+                )
+            elif clean_os:
+                res = conn.execute(
+                    "DELETE FROM boot_history WHERE os = ?;",
+                    (clean_os,),
+                )
+            else:
+                res = conn.execute("DELETE FROM boot_history;")
+            deleted = res.rowcount
+            conn.commit()
+            return deleted
 
 
 def select_machine(*args: Any, **kwargs: Any) -> Any:
