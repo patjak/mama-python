@@ -619,13 +619,13 @@ def cmd_job_prepare(
     args: str = "",
     no_ssh_timeout: bool = False,
     timeout: Optional[int] = None,
-) -> None:
+) -> bool:
     job = Job(job_name, args=args, no_ssh_timeout=no_ssh_timeout, timeout=timeout)
     job.type = "prepare"
     job.arch = arch
     job.os = os_name
     job.mach = worker
-    job.execute_prepare_job()
+    return bool(job.execute_prepare_job())
 
 
 def cmd_job_run(
@@ -637,13 +637,13 @@ def cmd_job_run(
     no_ssh_timeout: bool = False,
     no_retry: bool = False,
     timeout: Optional[int] = None,
-) -> None:
+) -> bool:
     job = Job(job_name, args=args, no_ssh_timeout=no_ssh_timeout, no_retry=no_retry, timeout=timeout)
     job.type = "run"
     job.mach = machine
     job.arch = arch
     job.os = os_name
-    job.execute_run_job()
+    return bool(job.execute_run_job())
 
 
 def cmd_install_os(machine: str, arch: str, os_name: str, name: Optional[str] = None) -> None:

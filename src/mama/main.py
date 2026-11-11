@@ -95,7 +95,7 @@ def main() -> None:
 
     elif args.command == "job":
         if args.job_action == "prepare":
-            cli_commands.cmd_job_prepare(
+            if not cli_commands.cmd_job_prepare(
                 job_name=args.job_name,
                 arch=args.arch,
                 os_name=args.os,
@@ -103,9 +103,10 @@ def main() -> None:
                 args=args.args,
                 no_ssh_timeout=args.no_ssh_timeout,
                 timeout=getattr(args, "timeout", None),
-            )
+            ):
+                sys.exit(1)
         elif args.job_action == "run":
-            cli_commands.cmd_job_run(
+            if not cli_commands.cmd_job_run(
                 job_name=args.job_name,
                 machine=args.machine,
                 arch=args.arch,
@@ -114,7 +115,8 @@ def main() -> None:
                 no_ssh_timeout=args.no_ssh_timeout,
                 no_retry=args.no_retry,
                 timeout=getattr(args, "timeout", None),
-            )
+            ):
+                sys.exit(1)
         else:
             parser.parse_args(["job", "--help"])
 

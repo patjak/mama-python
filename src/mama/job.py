@@ -234,6 +234,8 @@ class Job:
             env = self.get_env(arch, os_name, worker=False, mach=mach)
 
             ret = self.execute(job_content, mach=mach, worker=False, env=env)
+            if not ret:
+                self.error("Run job FAILED")
             return ret
         except KeyboardInterrupt:
             self.error(f"\nRun job '{self.name}' interrupted by user (Ctrl+C). Cleaning up...")
