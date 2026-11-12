@@ -32,7 +32,7 @@ class TestDeleteOs(unittest.TestCase):
 
     @patch("mama.cli_commands.subprocess.run")
     @patch("mama.cli_commands.Os.is_runnable", return_value=True)
-    def test_delete_active_os_unsets_machine_os_and_kernel(self, mock_runnable, mock_run):
+    def test_delete_active_os_switches_to_none_os_and_clears_kernel(self, mock_runnable, mock_run):
         mock_run.return_value = MagicMock(returncode=0)
 
         MachineRepository.upsert_machine({
@@ -46,7 +46,7 @@ class TestDeleteOs(unittest.TestCase):
         cmd_delete_os("test-box", "x86_64", "test-os")
 
         m = MachineRepository.get_by_name("test-box")
-        self.assertEqual(m["os"], "")
+        self.assertEqual(m["os"], "NONE/NONE")
         self.assertEqual(m["kernel"], "")
 
     @patch("mama.cli_commands.subprocess.run")
@@ -87,7 +87,7 @@ class TestDeleteOs(unittest.TestCase):
             mock_stop.assert_called_once()
 
         m = MachineRepository.get_by_name("test-box")
-        self.assertEqual(m["os"], "")
+        self.assertEqual(m["os"], "NONE/NONE")
         self.assertEqual(m["kernel"], "")
 
 

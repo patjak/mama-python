@@ -755,13 +755,13 @@ def cmd_delete_os(machine: str, arch: str, os_name: str) -> None:
             fatal(f"Failed to delete OS {machine}/{arch}/{os_name}")
 
         if mach.os == target_os:
-            mach.os = ""
+            mach.os = "NONE/NONE"
             mach.kernel = ""
             MachineRepository.update_fields(mach.name, {
-                "os": "",
+                "os": "NONE/NONE",
                 "kernel": "",
             })
-            out(f"Unset active OS and kernel on '{mach.name}' because '{target_os}' was deleted.")
+            out(f"Switched active OS on '{mach.name}' to 'NONE/NONE' because '{target_os}' was deleted.")
 
 
 def cmd_copy_os(
