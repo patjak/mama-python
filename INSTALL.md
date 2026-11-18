@@ -116,30 +116,6 @@ echo "net.ipv4.ip_forward = 1" | sudo tee /etc/sysctl.d/99-mama.conf
 sudo sysctl -p /etc/sysctl.d/99-mama.conf
 ```
 
-### Step 3.3: Allow MAMA to Manage Firewall Profiles Without Root (Optional)
-MAMA applies firewall profiles (`mama firewall ...`) and binds machines to them on start/stop using `firewall-cmd`. Without extra permissions, it runs `sudo mama firewall sync` and asks for your password, and `mama start` run as a normal user can't sandbox the machine unless sudo needs no password.
-
-A polkit rule lets members of the `mama` group manage firewalld directly:
-
-```bash
-sudo groupadd -f mama
-sudo usermod -aG mama $USER   # log out and back in afterwards
-
-sudo tee /etc/polkit-1/rules.d/50-mama-firewalld.rules > /dev/null << 'EOF'
-// Let members of the 'mama' group configure firewalld without a password
-polkit.addRule(function(action, subject) {
-    if (action.id.indexOf("org.fedoraproject.FirewallD1.") == 0 &&
-        subject.isInGroup("mama")) {
-        return polkit.Result.YES;
-    }
-});
-EOF
-```
-
-Verify as your normal user (no sudo): `firewall-cmd --permanent --get-zones` should list the zones. MAMA detects this automatically and stops using sudo for firewall changes.
-
-> **Note:** This grants full control over firewalld (not root) to the `mama` group: members can open ports on the host or disable filtering.
-
 ---
 
 ## 4. Install MAMA
@@ -185,6 +161,43 @@ The installer automatically handles all MAMA environment and service setup:
 > newgrp kvm
 > ```
 > (or log out and back in). Members of `mama` and `kvm` can start, monitor, and manage machines and VMs without `sudo`.
+
+### Step 4.4: Allow Firewall Management Without Root (Optional, Recommended)
+MAMA sandboxes machines with firewalld (`mama firewall`): it creates a zone and policies per firewall profile and binds each machine's IP to its profile when the machine starts. firewalld only accepts these changes from root, so by default:
+
+- `mama firewall` commands (and saving a profile in the `mama firewall` TUI) run `sudo mama firewall sync` and ask for your password.
+- `mama start` / `mama stop` run as a normal user use `sudo -n firewall-cmd`, which fails unless sudo needs no password. The machine then boots **without** its firewall profile until the next `mama firewall sync`, or until it requests its iPXE boot script (`mama-boot` runs as root).
+
+firewalld authorizes callers through polkit, so a polkit rule can grant firewalld access to the `mama` group instead:
+
+```bash
+sudo tee /etc/polkit-1/rules.d/50-mama-firewalld.rules > /dev/null << 'EOF'
+// Let members of the 'mama' group configure firewalld without a password
+polkit.addRule(function(action, subject) {
+    if (action.id.indexOf("org.fedoraproject.FirewallD1.") == 0 &&
+        subject.isInGroup("mama")) {
+        return polkit.Result.YES;
+    }
+});
+EOF
+```
+
+polkit picks up new rules automatically; no service restart is needed. The rule relies on the `mama` group created by `install.sh` in Step 4.3.
+
+**Verify** as your normal user, without `sudo`:
+```bash
+firewall-cmd --permanent --get-zones   # should list zones instead of "Authorization failed"
+mama firewall sync                     # should not ask for a password
+```
+
+MAMA detects this access automatically and calls `firewall-cmd` directly; without it, MAMA keeps using `sudo`.
+
+**Remove** the rule to revoke access again:
+```bash
+sudo rm /etc/polkit-1/rules.d/50-mama-firewalld.rules
+```
+
+> **Security:** This grants members of `mama` full control over firewalld, not root. They can open ports on the MAMA host, change any zone, or disable filtering (including other machines' sandboxes). Only add trusted users to the `mama` group.
 
 ---
 
@@ -240,6 +253,7 @@ MAMA operates with non-root privileges for routine machine operations, reservati
 
 - **Group `mama`**: Has write access to the SQLite database (`mama.db`), machine locks (`locks/`), and run logs (`log/`).
 - **Group `kvm`**: Has access to `/dev/kvm` and the QEMU bridge helper, allowing virtual machines to attach directly to `br0` without `sudo`.
+- **firewalld (optional)**: With the polkit rule from Step 4.4, members of `mama` can manage firewalld zones and policies without `sudo`, so firewall profiles are applied when machines are started by a normal user.
 - **Rootfs Protection**: The subdirectories `/usr/share/mama/machines/` and `/usr/share/mama/os/` contain complete guest Linux root filesystems. Permissions are applied **non-recursively** so guest system files (`root:root`, `/etc/shadow`, setuid binaries) retain their required ownership and permissions.
 
 ---
@@ -265,6 +279,15 @@ MAMA operates with non-root privileges for routine machine operations, reservati
   ```bash
   journalctl -u mama-boot.service -f
   ```
+
+- **`mama firewall` keeps asking for the sudo password, or machines start without their firewall profile**:
+  Check that the polkit rule from Step 4.4 is in place and that your user is in the `mama` group:
+  ```bash
+  sudo ls -l /etc/polkit-1/rules.d/50-mama-firewalld.rules
+  id -nG | grep -w mama
+  firewall-cmd --permanent --get-zones
+  ```
+  If `firewall-cmd` still reports `Authorization failed`, check the polkit logs with `journalctl -u polkit -e`. Then run `mama firewall sync` to apply the profiles to running machines.
 
 - **NFS mount timeouts on target boot**:
   Confirm that `br0` is in the firewalld `trusted` zone and check exported paths:
