@@ -77,21 +77,36 @@ def arch_completer(prefix: str, parsed_args: Any, **kwargs: Any) -> List[str]:
         return []
 
 
+def _common_options_parser(suppress_defaults: bool) -> argparse.ArgumentParser:
+    """Options accepted both before and after the (sub)command.
+
+    Subparsers must use suppress_defaults=True: otherwise each nested parser
+    re-applies the defaults and overwrites values given earlier on the
+    command line (e.g. 'mama --debug list' would end up with debug=False).
+    """
+    def default(value: Any) -> Any:
+        return argparse.SUPPRESS if suppress_defaults else value
+
+    p = argparse.ArgumentParser(add_help=False, formatter_class=HELP_FORMATTER)
+    p.add_argument("--debug", action="store_true", default=default(False), help="Enable debug logging")
+    p.add_argument("--debug-lock", dest="debug_lock", action="store_true", default=default(False), help="Enable lock debugging")
+    p.add_argument("--debug-pid", dest="debug_pid", action="store_true", default=default(False), help="Enable PID debugging")
+    p.add_argument("--args", type=str, default=default(""), help="Additional arguments to pass along")
+    p.add_argument("--packages", type=str, default=default(""), help="Additional packages to install")
+    p.add_argument("--no-ssh-timeout", dest="no_ssh_timeout", action="store_true", default=default(False), help="Allows SSH commands to run indefinitely")
+    p.add_argument("--no-retry", dest="no_retry", action="store_true", default=default(False), help="Don't retry starting machines multiple times")
+    p.add_argument("--no-overwrite", dest="no_overwrite", action="store_true", default=default(False), help="Skip overwriting existing OS on copy")
+    return p
+
+
 def setup_cli_parser() -> argparse.ArgumentParser:
-    parent_parser = argparse.ArgumentParser(add_help=False, formatter_class=HELP_FORMATTER)
-    parent_parser.add_argument("--debug", action="store_true", help="Enable debug logging")
-    parent_parser.add_argument("--debug-lock", dest="debug_lock", action="store_true", help="Enable lock debugging")
-    parent_parser.add_argument("--debug-pid", dest="debug_pid", action="store_true", help="Enable PID debugging")
-    parent_parser.add_argument("--args", type=str, default="", help="Additional arguments to pass along")
-    parent_parser.add_argument("--packages", type=str, default="", help="Additional packages to install")
-    parent_parser.add_argument("--no-ssh-timeout", dest="no_ssh_timeout", action="store_true", help="Allows SSH commands to run indefinitely")
-    parent_parser.add_argument("--no-retry", dest="no_retry", action="store_true", help="Don't retry starting machines multiple times")
-    parent_parser.add_argument("--no-overwrite", dest="no_overwrite", action="store_true", help="Skip overwriting existing OS on copy")
+    # The root parser sets the defaults; subparsers only set options that were given
+    parent_parser = _common_options_parser(suppress_defaults=True)
 
     root_parser = argparse.ArgumentParser(
         prog="mama",
         description="MAMA Machine and OS Management Framework",
-        parents=[parent_parser],
+        parents=[_common_options_parser(suppress_defaults=False)],
         formatter_class=HELP_FORMATTER,
     )
     subparsers = root_parser.add_subparsers(dest="command", help="Available commands", metavar="<command>")

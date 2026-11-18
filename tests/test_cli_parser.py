@@ -30,6 +30,25 @@ class TestCliParser(unittest.TestCase):
         self.assertFalse(args.verbose)
         self.assertFalse(args.fast)
 
+    def test_common_options_before_and_after_subcommand(self):
+        # Nested subparsers must not reset options given earlier on the command line
+        for argv in (["--debug", "list"], ["list", "--debug"]):
+            self.assertTrue(self.parser.parse_args(argv).debug, argv)
+
+        for argv in (
+            ["job", "j", "--args", "X", "--no-retry", "run", "m", "a", "o"],
+            ["job", "j", "run", "m", "a", "o", "--args", "X", "--no-retry"],
+            ["--args", "X", "--no-retry", "job", "j", "run", "m", "a", "o"],
+        ):
+            args = self.parser.parse_args(argv)
+            self.assertEqual(args.args, "X", argv)
+            self.assertTrue(args.no_retry, argv)
+
+        args = self.parser.parse_args(["job", "j", "run", "m", "a", "o"])
+        self.assertEqual(args.args, "")
+        self.assertFalse(args.no_retry)
+        self.assertFalse(args.debug)
+
     def test_parse_list_flags(self):
         args = self.parser.parse_args(["list", "-v", "--fast"])
         self.assertEqual(args.command, "list")
