@@ -317,11 +317,15 @@ class Machine:
         fatal("Failed to load machine")
 
     def clear(self) -> None:
-        self.ip = ""
+        try:
+            from .firewall import FirewallManager
+            FirewallManager.remove_for_machine(self)
+        except Exception:
+            pass
         self.is_started = False
         self.started_at = None
         self.state = "offline"
-        MachineRepository.update_fields(self.name, {"ip": "", "_is_started": 0, "started_at": None, "state": "offline"})
+        MachineRepository.update_fields(self.name, {"_is_started": 0, "started_at": None, "state": "offline"})
         self.debug("cleared machine state")
 
     def clear_job(self) -> None:
@@ -342,9 +346,9 @@ class Machine:
 
     def get_ip(self) -> Optional[str]:
         if not self.is_started:
-            if self.ip:
-                self.set_ip("")
-            return None
+            if not self.ip:
+                self.load()
+            return self.ip if self.ip else None
 
         ip = self.get_ip_from_leases()
         if not ip:
@@ -457,8 +461,6 @@ class Machine:
 
     def get_state(self) -> str:
         if not self.is_started:
-            if self.ip:
-                self.set_ip("")
             if self.state != "offline":
                 self.set_state("offline")
             return "offline"
@@ -646,6 +648,10 @@ class Machine:
         table.add_row("OS", self.os or "-")
         table.add_row("Kernel", self.kernel or "-")
         table.add_row("State", state_str)
+
+        prof = MachineRepository.get_firewall_profile_for_machine(self.name, self.os or "")
+        p_name = prof.get("name", "none")
+        table.add_row("Firewall profile", f"[cyan]{p_name}[/cyan]" if p_name != "none" else "[dim]none[/dim]")
 
         if self.reservation:
             table.add_row("Reserved by", f"[bold magenta]{self.reservation}[/bold magenta]")
@@ -1008,6 +1014,12 @@ class Machine:
             self.started_at = now
             MachineRepository.update_fields(self.name, {"_is_started": 1, "started_at": now})
 
+            try:
+                from .firewall import FirewallManager
+                FirewallManager.apply_for_machine(self)
+            except Exception:
+                pass
+
             if curr_state == "offline":
                 self.set_state("power-on")
                 if self.startcmd:
@@ -1239,6 +1251,20 @@ class Machine:
 
     def get_kernel_path(self) -> str:
         return os.path.join(config.MAMA_PATH, "machines", self.name, self.os, "boot", "")
+
+    def get_installed_oses(self) -> List[str]:
+        """Return list of runnable installed OSes for this machine (e.g. ['x86_64/claude', 'x86_64/tumbleweed'])."""
+        path = os.path.join(config.MAMA_PATH, "machines", self.name)
+        oses = Util.get_directory_contents(path, 2)
+        runnable: List[str] = []
+        for item in oses:
+            if "/" in item:
+                arch, os_name = item.split("/", 1)
+                if Os.is_runnable(arch, os_name, self):
+                    runnable.append(item)
+            elif Os.is_runnable(item, "", self):
+                runnable.append(item)
+        return sorted(runnable)
 
     def _print_prefix(self, no_color: bool = False) -> str:
         s = f"{self.name}: {self.job}" if self.job else self.name

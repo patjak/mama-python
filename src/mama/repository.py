@@ -143,6 +143,62 @@ class MachineRepository:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_boot_history_lookup ON boot_history(machine_name, os, boot_type);"
             )
+
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS firewall_profiles (
+                    name TEXT PRIMARY KEY,
+                    description TEXT DEFAULT '',
+                    admin_ips TEXT DEFAULT '',
+                    blocked_subnets TEXT DEFAULT '',
+                    allowed_out_ports TEXT DEFAULT '',
+                    allow_dns INTEGER DEFAULT 1,
+                    allow_mama_infra INTEGER DEFAULT 1,
+                    is_builtin INTEGER DEFAULT 0
+                );
+            """)
+
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS firewall_assignments (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    machine_name TEXT NOT NULL,
+                    os_name TEXT NOT NULL,
+                    profile_name TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    FOREIGN KEY(profile_name) REFERENCES firewall_profiles(name),
+                    UNIQUE(machine_name, os_name)
+                );
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_fw_assign ON firewall_assignments(machine_name, os_name);")
+
+            # Seed default profiles if not present
+            conn.execute("""
+                INSERT OR IGNORE INTO firewall_profiles
+                (name, description, admin_ips, blocked_subnets, allowed_out_ports, allow_dns, allow_mama_infra, is_builtin)
+                VALUES
+                ('none', 'Pass-through: No firewall filtering applied', '', '', '', 1, 1, 1);
+            """)
+
+            conn.execute("""
+                INSERT OR IGNORE INTO firewall_profiles
+                (name, description, admin_ips, blocked_subnets, allowed_out_ports, allow_dns, allow_mama_infra, is_builtin)
+                VALUES
+                ('default', 'Default: fully accessible from outside, outbound Internet only, no internal networks', '*', '192.168.1.0/24,192.168.2.0/24', '*', 1, 1, 1);
+            """)
+
+            conn.execute("""
+                INSERT OR IGNORE INTO firewall_profiles
+                (name, description, admin_ips, blocked_subnets, allowed_out_ports, allow_dns, allow_mama_infra, is_builtin)
+                VALUES
+                ('sandbox', 'Sandbox: access MAMA infra & admin SSH, outbound HTTP/HTTPS, blocked from LAN', '', '', '80/tcp,443/tcp', 1, 1, 1);
+            """)
+
+            conn.execute("""
+                INSERT OR IGNORE INTO firewall_profiles
+                (name, description, admin_ips, blocked_subnets, allowed_out_ports, allow_dns, allow_mama_infra, is_builtin)
+                VALUES
+                ('claude-sandbox', 'Claude sandbox: MAMA infra, admin SSH, outbound HTTP/HTTPS, git SSH & NTP, blocked from LAN', '', '', '80/tcp,443/tcp,22/tcp,123/udp', 1, 1, 1);
+            """)
+
             conn.commit()
 
     @classmethod
@@ -306,16 +362,18 @@ class MachineRepository:
         with cls._get_connection() as conn:
             conn.execute("BEGIN IMMEDIATE;")
             conn.execute("DELETE FROM machines WHERE name = ?", (name,))
+            conn.execute("DELETE FROM firewall_assignments WHERE machine_name = ?", (name,))
             conn.commit()
 
     @classmethod
     def rename_machine(cls, old_name: str, new_name: str) -> None:
-        """Atomically rename a machine across machines, boot_history, and job_queue tables."""
+        """Atomically rename a machine across machines, boot_history, job_queue and firewall_assignments tables."""
         with cls._get_connection() as conn:
             conn.execute("BEGIN IMMEDIATE;")
             conn.execute("UPDATE machines SET name = ? WHERE name = ?;", (new_name, old_name))
             conn.execute("UPDATE boot_history SET machine_name = ? WHERE machine_name = ?;", (new_name, old_name))
             conn.execute("UPDATE job_queue SET machine_name = ? WHERE machine_name = ?;", (new_name, old_name))
+            conn.execute("UPDATE firewall_assignments SET machine_name = ? WHERE machine_name = ?;", (new_name, old_name))
             conn.commit()
 
     @classmethod
@@ -538,6 +596,174 @@ class MachineRepository:
             deleted = res.rowcount
             conn.commit()
             return deleted
+
+    # -------------------------------------------------------------------------
+    # Firewall Profiles & Assignments
+    # -------------------------------------------------------------------------
+
+    @classmethod
+    def get_firewall_profiles(cls) -> List[Dict[str, Any]]:
+        """Return all defined firewall profiles."""
+        with cls._get_connection() as conn:
+            rows = conn.execute("SELECT * FROM firewall_profiles ORDER BY name ASC;").fetchall()
+            return [dict(r) for r in rows]
+
+    @classmethod
+    def get_firewall_profile(cls, name: str) -> Optional[Dict[str, Any]]:
+        """Look up a firewall profile by name."""
+        with cls._get_connection() as conn:
+            row = conn.execute("SELECT * FROM firewall_profiles WHERE name = ?;", (name.strip(),)).fetchone()
+            return dict(row) if row else None
+
+    @classmethod
+    def upsert_firewall_profile(cls, data: Dict[str, Any]) -> None:
+        """Create or update a firewall profile."""
+        with cls._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO firewall_profiles
+                (name, description, admin_ips, blocked_subnets, allowed_out_ports, allow_dns, allow_mama_infra, is_builtin)
+                VALUES (:name, :description, :admin_ips, :blocked_subnets, :allowed_out_ports, :allow_dns, :allow_mama_infra, :is_builtin)
+                ON CONFLICT(name) DO UPDATE SET
+                    description = excluded.description,
+                    admin_ips = excluded.admin_ips,
+                    blocked_subnets = excluded.blocked_subnets,
+                    allowed_out_ports = excluded.allowed_out_ports,
+                    allow_dns = excluded.allow_dns,
+                    allow_mama_infra = excluded.allow_mama_infra;
+                """,
+                {
+                    "name": data["name"].strip(),
+                    "description": data.get("description", "").strip(),
+                    "admin_ips": data.get("admin_ips", "").strip(),
+                    "blocked_subnets": data.get("blocked_subnets", "").strip(),
+                    "allowed_out_ports": data.get("allowed_out_ports", "").strip(),
+                    "allow_dns": 1 if data.get("allow_dns", True) else 0,
+                    "allow_mama_infra": 1 if data.get("allow_mama_infra", True) else 0,
+                    "is_builtin": 1 if data.get("is_builtin", False) else 0,
+                },
+            )
+            conn.commit()
+
+    @classmethod
+    def delete_firewall_profile(cls, name: str) -> Tuple[bool, str]:
+        """Delete a firewall profile if not builtin and not currently assigned."""
+        p_name = name.strip()
+        with cls._get_connection() as conn:
+            row = conn.execute("SELECT is_builtin FROM firewall_profiles WHERE name = ?;", (p_name,)).fetchone()
+            if not row:
+                return False, f"Profile '{p_name}' not found"
+            if row["is_builtin"]:
+                return False, f"Cannot delete built-in profile '{p_name}'"
+
+            assigned = conn.execute(
+                "SELECT COUNT(*) AS cnt FROM firewall_assignments WHERE profile_name = ?;",
+                (p_name,),
+            ).fetchone()["cnt"]
+            if assigned > 0:
+                return False, f"Profile '{p_name}' is currently assigned to {assigned} machine/OS mapping(s)"
+
+            conn.execute("DELETE FROM firewall_profiles WHERE name = ?;", (p_name,))
+            conn.commit()
+            return True, ""
+
+    @classmethod
+    def get_firewall_assignments(cls) -> List[Dict[str, Any]]:
+        """Return all machine/OS firewall assignments."""
+        with cls._get_connection() as conn:
+            rows = conn.execute(
+                "SELECT * FROM firewall_assignments ORDER BY machine_name ASC, os_name ASC;"
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    @classmethod
+    def get_firewall_assignment(cls, machine_name: str, os_name: str) -> Optional[Dict[str, Any]]:
+        """Look up a specific firewall assignment."""
+        with cls._get_connection() as conn:
+            row = conn.execute(
+                "SELECT * FROM firewall_assignments WHERE machine_name = ? AND os_name = ?;",
+                (machine_name.strip(), os_name.strip()),
+            ).fetchone()
+            return dict(row) if row else None
+
+    @classmethod
+    def upsert_firewall_assignment(cls, machine_name: str, os_name: str, profile_name: str) -> None:
+        """Bind a machine + OS combination to a firewall profile."""
+        now = int(time.time())
+        with cls._get_connection() as conn:
+            conn.execute(
+                """
+                INSERT INTO firewall_assignments (machine_name, os_name, profile_name, created_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(machine_name, os_name) DO UPDATE SET
+                    profile_name = excluded.profile_name,
+                    created_at = excluded.created_at;
+                """,
+                (machine_name.strip(), os_name.strip(), profile_name.strip(), now),
+            )
+            conn.commit()
+
+    @classmethod
+    def delete_firewall_assignment(cls, machine_name: str, os_name: str) -> bool:
+        """Remove a machine + OS firewall assignment."""
+        with cls._get_connection() as conn:
+            res = conn.execute(
+                "DELETE FROM firewall_assignments WHERE machine_name = ? AND os_name = ?;",
+                (machine_name.strip(), os_name.strip()),
+            )
+            conn.commit()
+            return res.rowcount > 0
+
+    @classmethod
+    def get_firewall_profile_for_machine(cls, machine_name: str, os_name: str) -> Dict[str, Any]:
+        """Resolve effective firewall profile for a machine and OS.
+        Checks:
+          1. Exact match (machine, os)
+          2. Machine wildcard (machine, '*')
+          3. OS wildcard ('*', os)
+          4. Global wildcard ('*', '*')
+          5. Fallback to 'none' profile
+        """
+        clean_mach = machine_name.strip() if machine_name else ""
+        clean_os = os_name.strip() if os_name else ""
+
+        with cls._get_connection() as conn:
+            row = conn.execute(
+                """
+                SELECT profile_name FROM firewall_assignments
+                WHERE (machine_name = ? AND os_name = ?)
+                   OR (machine_name = ? AND os_name = '*')
+                   OR (machine_name = '*' AND os_name = ?)
+                   OR (machine_name = '*' AND os_name = '*')
+                ORDER BY
+                    CASE
+                        WHEN machine_name = ? AND os_name = ? THEN 1
+                        WHEN machine_name = ? AND os_name = '*' THEN 2
+                        WHEN machine_name = '*' AND os_name = ? THEN 3
+                        ELSE 4
+                    END ASC
+                LIMIT 1;
+                """,
+                (clean_mach, clean_os, clean_mach, clean_os, clean_mach, clean_os, clean_mach, clean_os),
+            ).fetchone()
+
+            profile_name = row["profile_name"] if row else "none"
+            prof = conn.execute(
+                "SELECT * FROM firewall_profiles WHERE name = ?;", (profile_name,)
+            ).fetchone()
+
+            if not prof:
+                prof = conn.execute("SELECT * FROM firewall_profiles WHERE name = 'none';").fetchone()
+
+            res = dict(prof) if prof else {"name": "none", "description": "", "allow_mama_infra": 1}
+
+            # Resolve effective defaults if not set on the profile
+            if not res.get("admin_ips"):
+                res["admin_ips"] = getattr(config, "FIREWALL_ADMIN_IPS", "192.168.2.1")
+            if not res.get("blocked_subnets"):
+                res["blocked_subnets"] = getattr(config, "FIREWALL_LAN_NETWORK", "192.168.1.0/24")
+
+            return res
 
 
 def select_machine(*args: Any, **kwargs: Any) -> Any:

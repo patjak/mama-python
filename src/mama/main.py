@@ -264,6 +264,20 @@ def main() -> None:
     elif args.command == "nfs":
         cli_commands.cmd_nfs(nfs_action=args.nfs_action)
 
+    elif args.command in ("firewall", "fw"):
+        cli_commands.cmd_firewall(
+            fw_action=getattr(args, "fw_action", None),
+            machine=getattr(args, "machine", None),
+            os_name=getattr(args, "os", None),
+            profile=getattr(args, "profile", getattr(args, "name", None)),
+            description=getattr(args, "description", None),
+            admin_ips=getattr(args, "admin_ips", None),
+            blocked_subnets=getattr(args, "blocked_subnets", None),
+            allowed_out_ports=getattr(args, "allowed_out_ports", None),
+            no_dns=getattr(args, "no_dns", False),
+            no_mama_infra=getattr(args, "no_mama_infra", False),
+        )
+
 
 if __name__ == "__main__":
     try:

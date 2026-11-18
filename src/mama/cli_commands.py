@@ -3,6 +3,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import time
@@ -214,10 +215,7 @@ def generate_machines_table(
         queue_str = f"[bold yellow]{q_count}[/bold yellow]" if q_count > 0 else "[dim]0[/dim]"
 
         if fast:
-            if not mach.is_started and mach.ip:
-                mach.set_ip("")
-
-            ip = mach.ip if mach.is_started else "-"
+            ip = mach.ip or "-"
             raw_state = mach.state if mach.is_started else "offline"
             if not raw_state:
                 raw_state = "booting" if mach.is_started else "offline"
@@ -403,6 +401,31 @@ def cmd_new() -> None:
         else:
             mac = ans_str
 
+    ip = ""
+    while True:
+        ans = questionary.text("IP (leave empty to auto-generate):").ask()
+        if ans is None:
+            return
+        ans_str = ans.strip()
+        if not ans_str:
+            existing_ips = {m.get("ip", "") for m in MachineRepository.get_all()}
+            try:
+                ip = Util.generate_auto_ip(existing_ips)
+                out(f"Auto-generated IP: {ip}")
+                break
+            except ValueError as e:
+                error(str(e))
+                return
+        if not Util.is_valid_ip(ans_str):
+            error("Invalid IP address format (e.g. 192.168.2.100)")
+        else:
+            existing_ips = {m.get("ip", "") for m in MachineRepository.get_all() if m.get("ip")}
+            if ans_str in existing_ips:
+                error(f"IP address {ans_str} is already assigned to another machine")
+            else:
+                ip = ans_str
+                break
+
     archs = Arch.get_buildable() or Arch.get_supported_archs()
     arch = questionary.select("Select Architecture:", choices=archs, default=archs[0] if archs else "x86_64").ask()
     if not arch:
@@ -415,6 +438,7 @@ def cmd_new() -> None:
     m = Machine(
         name=name,
         mac=mac,
+        ip=ip,
         arch=str(arch),
         only_vm=only_vm,
     )
@@ -811,6 +835,11 @@ def cmd_delete(arg: Union[str, bool]) -> None:
         if not name:
             error("Machine name is NULL")
             return
+        try:
+            from .firewall import FirewallManager
+            FirewallManager.remove_for_machine(mach)
+        except Exception:
+            pass
         MachineRepository.delete_machine(mach)
         path = pathlib.Path(config.MAMA_PATH) / "machines" / name
         if Util.is_root():
@@ -819,7 +848,10 @@ def cmd_delete(arg: Union[str, bool]) -> None:
             error(f"You're not root! You must manually delete installed OSes at {path}")
 
         if getattr(config, "DHCP_ENABLED", True):
-            DnsmasqManager.reload_or_restart()
+            if Util.is_root():
+                DnsmasqManager.reload_or_restart()
+            else:
+                out("Note: Run 'sudo mama dhcp sync' to update dnsmasq configuration and leases.")
 
 
 def cmd_info(arg: Union[str, bool]) -> None:
@@ -1147,6 +1179,383 @@ def cmd_nfs(nfs_action: Optional[str]) -> None:
             console.print(table)
     else:
         out("Unknown or missing NFS action. See `mama nfs --help`.")
+
+
+def cmd_firewall(
+    fw_action: Optional[str] = None,
+    machine: Optional[str] = None,
+    os_name: Optional[str] = None,
+    profile: Optional[str] = None,
+    description: Optional[str] = None,
+    admin_ips: Optional[str] = None,
+    blocked_subnets: Optional[str] = None,
+    allowed_out_ports: Optional[str] = None,
+    no_dns: bool = False,
+    no_mama_infra: bool = False,
+) -> None:
+    from .firewall import FirewallManager
+
+    console = Console()
+
+    def sync_after_change() -> None:
+        if not Util.is_root():
+            out("Note: Run 'sudo mama firewall sync' to update firewalld configuration.")
+        elif not FirewallManager.is_available():
+            out("Note: firewalld is unavailable or disabled; no rules were applied.")
+        elif FirewallManager.sync():
+            out("Firewalld rules synchronized.")
+        else:
+            fatal("Failed to synchronize firewalld rules. Run 'sudo mama firewall sync --debug' for details.")
+
+    if fw_action is None:
+        run_firewall_tui()
+        return
+
+    if fw_action == "list":
+        profiles = MachineRepository.get_firewall_profiles()
+        assignments = MachineRepository.get_firewall_assignments()
+        active_sources = FirewallManager.get_active_sources()
+
+        # 1. Assignments Table
+        assign_table = Table(
+            title="Firewall Profile Assignments",
+            header_style="bold cyan",
+            border_style="bright_blue",
+        )
+        assign_table.add_column("Machine", style="bold yellow")
+        assign_table.add_column("OS Target", style="bold white")
+        assign_table.add_column("Profile", style="bold green")
+        assign_table.add_column("Active Sources", style="cyan")
+
+        if not assignments:
+            assign_table.add_row("-", "-", "-", "[dim]No assignments defined (all use 'none')[/dim]")
+        else:
+            for a in assignments:
+                p_name = a["profile_name"]
+                sources = active_sources.get(p_name, [])
+                sources_str = ", ".join(sources) if sources else "[dim]inactive[/dim]"
+                assign_table.add_row(a["machine_name"], a["os_name"], p_name, sources_str)
+
+        console.print(assign_table)
+        console.print()
+
+        # 2. Profiles Summary Table
+        prof_table = Table(
+            title="Defined Firewall Profiles",
+            header_style="bold cyan",
+            border_style="bright_blue",
+        )
+        prof_table.add_column("Profile Name", style="bold green")
+        prof_table.add_column("Admin SSH IPs", style="yellow")
+        prof_table.add_column("Blocked LAN/Subnets", style="red")
+        prof_table.add_column("Outbound Ports", style="white")
+        prof_table.add_column("DNS", justify="center")
+        prof_table.add_column("MAMA Infra", justify="center")
+        prof_table.add_column("Description", style="dim")
+
+        for p in profiles:
+            p_name = p["name"]
+            eff_admin = p.get("admin_ips") or f"[dim]{getattr(config, 'FIREWALL_ADMIN_IPS', '192.168.2.1')} (default)[/dim]"
+            eff_lan = p.get("blocked_subnets") or f"[dim]{getattr(config, 'FIREWALL_LAN_NETWORK', '192.168.1.0/24')} (default)[/dim]"
+            ports = p.get("allowed_out_ports") or "[dim]-[/dim]"
+            dns_str = "[green]Yes[/green]" if p.get("allow_dns", 1) else "[red]No[/red]"
+            infra_str = "[green]Yes[/green]" if p.get("allow_mama_infra", 1) else "[red]No[/red]"
+            prof_table.add_row(p_name, eff_admin, eff_lan, ports, dns_str, infra_str, p.get("description", ""))
+
+        console.print(prof_table)
+
+    elif fw_action == "assign":
+        if not machine or not os_name or not profile:
+            fatal("Usage: mama firewall assign <machine> <os> --profile <profile>")
+
+        existing_prof = MachineRepository.get_firewall_profile(profile)
+        if not existing_prof:
+            fatal(f"Firewall profile '{profile}' does not exist. Use `mama firewall list` to see available profiles.")
+
+        # A mistyped name would silently leave the real machine unfiltered
+        target_mach = None
+        if machine != "*":
+            target_mach = Machine.get_by_name(machine)
+            if not target_mach:
+                fatal(f"Machine '{machine}' does not exist.")
+        if os_name != "*":
+            known_oses = set(Util.get_directory_contents(str(pathlib.Path(config.MAMA_PATH) / "os"), 2))
+            for m in [target_mach] if target_mach else Machine.get_all():
+                known_oses.update(m.get_installed_oses())
+            if os_name not in known_oses:
+                fatal(f"OS '{os_name}' not found. Use '<arch>/<os>' (e.g. x86_64/tumbleweed) or '*'.")
+
+        MachineRepository.upsert_firewall_assignment(machine, os_name, profile)
+        out(f"Assigned firewall profile '{profile}' to machine '{machine}' (OS: '{os_name}').")
+        sync_after_change()
+
+    elif fw_action == "unassign":
+        if not machine or not os_name:
+            fatal("Usage: mama firewall unassign <machine> <os>")
+
+        deleted = MachineRepository.delete_firewall_assignment(machine, os_name)
+        if not deleted:
+            fatal(f"No assignment found for machine '{machine}' and OS '{os_name}'.")
+        out(f"Removed firewall assignment for machine '{machine}' (OS: '{os_name}').")
+        sync_after_change()
+
+    elif fw_action == "profile-create":
+        p_name = profile or machine
+        if not p_name:
+            fatal("Usage: mama firewall profile-create <name> [--description ...] [--admin-ips ...] [--blocked-subnets ...]")
+        p_name = p_name.strip()
+        if not re.match(r"^[a-zA-Z0-9_\-]+$", p_name):
+            fatal("Profile name must be alphanumeric with dashes or underscores.")
+        if MachineRepository.get_firewall_profile(p_name):
+            fatal(f"Firewall profile '{p_name}' already exists. Delete it first with 'mama firewall profile-delete {p_name}'.")
+
+        data = {
+            "name": p_name,
+            "description": description or "",
+            "admin_ips": admin_ips or "",
+            "blocked_subnets": blocked_subnets or "",
+            "allowed_out_ports": allowed_out_ports or "",
+            "allow_dns": not no_dns,
+            "allow_mama_infra": not no_mama_infra,
+        }
+        MachineRepository.upsert_firewall_profile(data)
+        out(f"Created firewall profile '{p_name}'.")
+
+        if Util.is_root() and FirewallManager.is_available():
+            if not FirewallManager.ensure_profile_zone(data):
+                fatal(f"Failed to create firewalld zone for profile '{p_name}'.")
+            out("Firewalld zone updated.")
+
+    elif fw_action == "profile-delete":
+        p_name = profile or machine
+        if not p_name:
+            fatal("Usage: mama firewall profile-delete <name>")
+
+        success, msg = MachineRepository.delete_firewall_profile(p_name)
+        if not success:
+            fatal(msg)
+        out(f"Deleted firewall profile '{p_name}'.")
+        if Util.is_root() and FirewallManager.is_available():
+            if not FirewallManager.remove_profile_zone(p_name):
+                fatal(f"Failed to remove firewalld zone for profile '{p_name}'.")
+            out("Firewalld zone removed.")
+
+    elif fw_action == "sync":
+        if not FirewallManager.is_available():
+            fatal("firewall-cmd is not available or FIREWALL_ENABLED is disabled in config.")
+
+        if not Util.is_root():
+            fatal("Run with sudo ('sudo mama firewall sync') to apply changes to firewalld.")
+        if not FirewallManager.sync():
+            fatal("Failed to synchronize with firewalld.")
+        out("Firewall profiles and machine rules synchronized successfully with firewalld.")
+
+    elif fw_action == "status":
+        is_avail = FirewallManager.is_available()
+        status_str = "[bold green]Active (firewalld detected)[/bold green]" if is_avail else "[bold yellow]Unavailable / Disabled[/bold yellow]"
+        console.print(f"Firewall Engine: {status_str}")
+        console.print(f"Default Admin IPs: [yellow]{getattr(config, 'FIREWALL_ADMIN_IPS', '192.168.2.1')}[/yellow]")
+        console.print(f"Default Blocked LAN: [red]{getattr(config, 'FIREWALL_LAN_NETWORK', '192.168.1.0/24')}[/red]")
+
+        active_sources = FirewallManager.get_active_sources()
+        if not active_sources:
+            out("No machine IPs currently bound to active firewall zones.")
+        else:
+            table = Table(title="Active Firewall Zone Bindings", header_style="bold cyan")
+            table.add_column("Zone / Profile", style="bold green")
+            table.add_column("Bound Machine IPs", style="bold yellow")
+            for z, srcs in active_sources.items():
+                table.add_row(z, ", ".join(srcs))
+            console.print(table)
+    else:
+        out("Unknown or missing firewall action. See `mama firewall --help`.")
+
+
+def run_firewall_tui() -> None:
+    from .firewall import FirewallManager
+
+    console = Console()
+
+    def run_action(*args: Any, **kwargs: Any) -> None:
+        # cmd_firewall exits on failure; the error is already shown, keep the TUI running
+        try:
+            cmd_firewall(*args, **kwargs)
+        except SystemExit:
+            pass
+
+    while True:
+        choices = [
+            "View Profiles & Assignments",
+            "Assign Profile to Machine + OS",
+            "Create New Firewall Profile",
+            "Inspect Profile Rules Breakdown",
+            "Delete Firewall Profile",
+            "Unassign Profile",
+            "Sync with Firewalld",
+            "Exit",
+        ]
+        ans = questionary.select("Firewall & Sandboxing Management:", choices=choices).ask()
+        if not ans or ans == "Exit":
+            break
+
+        if ans == "View Profiles & Assignments":
+            cmd_firewall("list")
+            questionary.press_any_key_to_continue().ask()
+
+        elif ans == "Inspect Profile Rules Breakdown":
+            profiles = MachineRepository.get_firewall_profiles()
+            p_choices = [p["name"] for p in profiles]
+            chosen = questionary.select("Select profile to inspect:", choices=p_choices).ask()
+            if chosen:
+                prof = MachineRepository.get_firewall_profile(chosen)
+                if prof:
+                    table = FirewallManager.format_profile_rules_table(prof)
+                    console.print(table)
+                    console.print()
+            questionary.press_any_key_to_continue().ask()
+
+        elif ans == "Assign Profile to Machine + OS":
+            machs = Machine.get_all()
+            mach_choices = ["* (All Machines)"] + [m.name for m in machs]
+            selected_mach = questionary.select("Select Machine:", choices=mach_choices).ask()
+            if not selected_mach:
+                continue
+            clean_mach = "*" if selected_mach.startswith("*") else selected_mach
+
+            # Gather available OSes
+            os_choices = ["* (All OSes)"]
+            if clean_mach != "*":
+                mach_obj = select_machine(clean_mach)
+                if isinstance(mach_obj, Machine) and mach_obj.os:
+                    os_choices.append(mach_obj.os)
+            os_path = pathlib.Path(config.MAMA_PATH) / "os"
+            for os_item in Util.get_directory_contents(str(os_path), 2):
+                if os_item not in os_choices:
+                    os_choices.append(os_item)
+
+            selected_os = questionary.select("Select Target OS:", choices=os_choices).ask()
+            if not selected_os:
+                continue
+            clean_os = "*" if selected_os.startswith("*") else selected_os
+
+            profiles = MachineRepository.get_firewall_profiles()
+            p_choices = [p["name"] for p in profiles]
+            selected_prof = questionary.select("Select Firewall Profile to assign:", choices=p_choices).ask()
+            if not selected_prof:
+                continue
+
+            confirm = questionary.confirm(
+                f"Assign profile '{selected_prof}' to machine '{clean_mach}' with OS '{clean_os}'?"
+            ).ask()
+            if confirm:
+                run_action("assign", machine=clean_mach, os_name=clean_os, profile=selected_prof)
+            questionary.press_any_key_to_continue().ask()
+
+        elif ans == "Create New Firewall Profile":
+            p_name = ""
+            while not p_name:
+                raw_name = questionary.text("Profile Name:").ask()
+                if raw_name is None:
+                    break
+                raw_name = raw_name.strip()
+                if not re.match(r"^[a-zA-Z0-9_\-]+$", raw_name):
+                    error("Profile name must be alphanumeric with dashes or underscores.")
+                    continue
+                if MachineRepository.get_firewall_profile(raw_name):
+                    error("Profile already exists.")
+                    continue
+                p_name = raw_name
+
+            if not p_name:
+                continue
+
+            desc = questionary.text("Description:").ask() or ""
+
+            default_admin = getattr(config, "FIREWALL_ADMIN_IPS", "192.168.2.1")
+            admin_ips = questionary.text(
+                f"Admin SSH IPs on 192.168.2.0/24 (comma-separated, empty for '{default_admin}'):"
+            ).ask() or ""
+
+            default_lan = getattr(config, "FIREWALL_LAN_NETWORK", "192.168.1.0/24")
+            blocked_lan = questionary.text(
+                f"LAN/Subnets to block (comma-separated, empty for '{default_lan}'):"
+            ).ask() or ""
+
+            allowed_ports = questionary.text(
+                "Allowed Outbound Ports (e.g. '80/tcp,443/tcp', empty for none):",
+                default="80/tcp,443/tcp",
+            ).ask() or ""
+
+            allow_dns = questionary.confirm("Allow Outbound DNS?", default=True).ask()
+            allow_infra = questionary.confirm(
+                "Allow MAMA host infrastructure access (DHCP, TFTP, HTTP boot, NFS)?",
+                default=True,
+            ).ask()
+
+            new_prof = {
+                "name": p_name,
+                "description": desc,
+                "admin_ips": admin_ips,
+                "blocked_subnets": blocked_lan,
+                "allowed_out_ports": allowed_ports,
+                "allow_dns": allow_dns,
+                "allow_mama_infra": allow_infra,
+            }
+
+            console.print()
+            console.print(FirewallManager.format_profile_rules_table(new_prof))
+            console.print()
+
+            confirm = questionary.confirm(f"Save profile '{p_name}'?").ask()
+            if confirm:
+                MachineRepository.upsert_firewall_profile(new_prof)
+                out(f"Profile '{p_name}' created successfully.")
+                if Util.is_root() and FirewallManager.is_available():
+                    if FirewallManager.ensure_profile_zone(new_prof):
+                        out("Firewalld zone created.")
+                    else:
+                        error("Failed to create firewalld zone. Run 'sudo mama firewall sync --debug' for details.")
+                else:
+                    out("Note: Run 'sudo mama firewall sync' to create the zone in firewalld.")
+            questionary.press_any_key_to_continue().ask()
+
+        elif ans == "Delete Firewall Profile":
+            profiles = MachineRepository.get_firewall_profiles()
+            deletable = [p["name"] for p in profiles if not p.get("is_builtin")]
+            if not deletable:
+                out("No user-created profiles available to delete.")
+            else:
+                p_del = questionary.select("Select profile to delete:", choices=deletable).ask()
+                if p_del:
+                    confirm = questionary.confirm(f"Are you sure you want to delete profile '{p_del}'?").ask()
+                    if confirm:
+                        run_action("profile-delete", profile=p_del)
+            questionary.press_any_key_to_continue().ask()
+
+        elif ans == "Unassign Profile":
+            assignments = MachineRepository.get_firewall_assignments()
+            if not assignments:
+                out("No assignments currently defined.")
+            else:
+                assign_choices = [
+                    f"{a['machine_name']} | {a['os_name']} -> {a['profile_name']}"
+                    for a in assignments
+                ]
+                chosen = questionary.select("Select assignment to remove:", choices=assign_choices).ask()
+                if chosen:
+                    parts = [p.strip() for p in chosen.split("|")]
+                    mach_part = parts[0]
+                    os_part = parts[1].split("->")[0].strip()
+                    confirm = questionary.confirm(
+                        f"Remove assignment for machine '{mach_part}' and OS '{os_part}'?"
+                    ).ask()
+                    if confirm:
+                        run_action("unassign", machine=mach_part, os_name=os_part)
+            questionary.press_any_key_to_continue().ask()
+
+        elif ans == "Sync with Firewalld":
+            run_action("sync")
+            questionary.press_any_key_to_continue().ask()
 
 
 def cmd_new_os_desc(

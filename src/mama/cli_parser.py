@@ -353,4 +353,32 @@ def setup_cli_parser() -> argparse.ArgumentParser:
     nfs_sub.add_parser("status", parents=[parent_parser], help="Show NFS server service status and active exports", formatter_class=HELP_FORMATTER)
     nfs_sub.add_parser("exports", parents=[parent_parser], help="Show active NFS exports", formatter_class=HELP_FORMATTER)
 
+    p_fw = subparsers.add_parser("firewall", aliases=["fw"], parents=[parent_parser], help="Manage firewall profiles and sandbox rules", formatter_class=HELP_FORMATTER)
+    fw_sub = p_fw.add_subparsers(dest="fw_action", help="Firewall action (leave empty for interactive TUI)", metavar="<action>")
+    fw_sub.add_parser("list", parents=[parent_parser], help="List firewall profiles and assignments", formatter_class=HELP_FORMATTER)
+
+    p_fw_assign = fw_sub.add_parser("assign", parents=[parent_parser], help="Assign a firewall profile to a machine and OS", formatter_class=HELP_FORMATTER)
+    p_fw_assign.add_argument("machine", help="Target machine name or '*'")
+    p_fw_assign.add_argument("os", help="Target OS (e.g. x86_64/sandbox) or '*'")
+    p_fw_assign.add_argument("--profile", "-p", required=True, help="Firewall profile name (e.g. sandbox, none)")
+
+    p_fw_unassign = fw_sub.add_parser("unassign", parents=[parent_parser], help="Remove a firewall profile assignment", formatter_class=HELP_FORMATTER)
+    p_fw_unassign.add_argument("machine", help="Target machine name or '*'")
+    p_fw_unassign.add_argument("os", help="Target OS or '*'")
+
+    fw_sub.add_parser("sync", parents=[parent_parser], help="Sync firewall profiles and machine rules with firewalld", formatter_class=HELP_FORMATTER)
+    fw_sub.add_parser("status", parents=[parent_parser], help="Show active firewalld status and assigned rules", formatter_class=HELP_FORMATTER)
+
+    p_fw_pcreate = fw_sub.add_parser("profile-create", parents=[parent_parser], help="Create a new firewall profile", formatter_class=HELP_FORMATTER)
+    p_fw_pcreate.add_argument("name", help="Profile name")
+    p_fw_pcreate.add_argument("--description", default="", help="Profile description")
+    p_fw_pcreate.add_argument("--admin-ips", default="", help="Comma-separated admin IPs allowed for SSH")
+    p_fw_pcreate.add_argument("--blocked-subnets", default="", help="Comma-separated subnets to block (e.g. LAN)")
+    p_fw_pcreate.add_argument("--allowed-out-ports", default="", help="Comma-separated outbound ports allowed (e.g. 80/tcp,443/tcp)")
+    p_fw_pcreate.add_argument("--no-dns", action="store_true", help="Disallow outbound DNS")
+    p_fw_pcreate.add_argument("--no-mama-infra", action="store_true", help="Disallow MAMA host infrastructure access")
+
+    p_fw_pdel = fw_sub.add_parser("profile-delete", parents=[parent_parser], help="Delete a firewall profile", formatter_class=HELP_FORMATTER)
+    p_fw_pdel.add_argument("name", help="Profile name to delete")
+
     return root_parser

@@ -97,6 +97,36 @@ class TestDhcp(unittest.TestCase):
         self.assertEqual(m["ip"], "192.168.2.150")
         self.assertEqual(m["state"], "dhcp")
 
+    def test_generate_config_static_lease(self):
+        MachineRepository.upsert_machine({
+            "name": "static-host-box",
+            "mac": "00:11:22:33:44:99",
+            "ip": "192.168.2.125",
+        })
+
+        conf_text = DnsmasqManager.generate_config()
+        self.assertIn("dhcp-host=00:11:22:33:44:99,192.168.2.125,static-host-box", conf_text)
+
+    @patch("mama.dhcp.DnsmasqManager.write_config")
+    @patch("mama.util.Util.is_root", return_value=True)
+    def test_sync_leases_writes_config_when_root(self, mock_is_root, mock_write_config):
+        MachineRepository.upsert_machine({
+            "name": "sync-root-box",
+            "mac": "00:11:22:33:44:88",
+            "ip": "",
+            "_is_started": 1,
+            "state": "power-on",
+        })
+
+        self.leases_file.write_text(
+            "1700000000 00:11:22:33:44:88 192.168.2.160 sync-root-box *\n",
+            encoding="utf-8",
+        )
+
+        updated = DnsmasqManager.sync_leases_to_db()
+        self.assertEqual(updated, 1)
+        mock_write_config.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

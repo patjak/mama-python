@@ -19,6 +19,9 @@ def bootinfo(mac: str, server_ip: str, port: Optional[Union[int, str]] = None) -
     if mach.os == "NONE/NONE":
         fatal("#!pxe\necho Skipping ipxe. Using next boot option.\nexit 1")
 
+    if not mach.kernel and mach.os != "NONE/NONE":
+        mach.set("kernel", "latest")
+
     clean_ip = server_ip
     if ":" in server_ip:
         parts = server_ip.split(":", 1)
@@ -53,3 +56,76 @@ def bootinfo(mac: str, server_ip: str, port: Optional[Union[int, str]] = None) -
     append = f"{params} initrd={initrd_filename}"
 
     return kernel, initrd, append
+
+
+def generate_ipxe_menu(
+    mach: Machine,
+    server_ip: str,
+    port: Optional[Union[int, str]] = None,
+    timeout_secs: int = 3,
+) -> str:
+    """Generate an iPXE interactive boot menu with a timeout countdown for available OSes."""
+    clean_ip = server_ip
+    if ":" in server_ip:
+        parts = server_ip.split(":", 1)
+        clean_ip = parts[0]
+        if not port:
+            port = parts[1]
+
+    if port is None:
+        port = os.environ.get("PORT", 8080)
+
+    http_host = f"{clean_ip}:{port}" if port and str(port) != "80" else clean_ip
+
+    installed_oses = mach.get_installed_oses()
+    default_os = mach.os
+
+    # Keep default OS first, then the remaining installed OSes
+    other_oses = [o for o in installed_oses if o != default_os]
+    menu_timeout_ms = max(1, timeout_secs) * 1000
+
+    lines = [
+        "#!ipxe",
+        f"set menu-timeout {menu_timeout_ms}",
+        f"menu Boot Menu for {mach.name} (Auto-boot in {timeout_secs}s...)",
+        f"item --key d --default opt_default [Default] {default_os}",
+    ]
+
+    for idx, os_name in enumerate(other_oses, start=1):
+        key_flag = f"--key {idx} " if idx <= 9 else ""
+        lines.append(f"item {key_flag}opt_{idx} {os_name}")
+
+    lines.extend([
+        "item --gap -- ----------------------------------------------------",
+        "item --key b bios Exit iPXE (Boot Next Device)",
+        "item --key s shell Drop to iPXE Shell",
+        "",
+        "choose --default opt_default --timeout ${menu-timeout} target && goto ${target} || goto opt_default",
+        "",
+        ":opt_default",
+        f"chain --replace http://{http_host}/boot.py?mac={mach.mac}&os={default_os}&menu=0 || goto failed",
+        "",
+    ])
+
+    for idx, os_name in enumerate(other_oses, start=1):
+        lines.extend([
+            f":opt_{idx}",
+            f"chain --replace http://{http_host}/boot.py?mac={mach.mac}&os={os_name}&menu=0 || goto failed",
+            "",
+        ])
+
+    lines.extend([
+        ":bios",
+        "exit 1",
+        "",
+        ":shell",
+        "echo Dropping to iPXE shell...",
+        "shell",
+        "",
+        ":failed",
+        "echo Boot failed! Dropping to iPXE shell...",
+        "shell",
+        "",
+    ])
+
+    return "\n".join(lines)

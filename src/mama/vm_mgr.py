@@ -302,6 +302,12 @@ def start_vm(mach: Machine) -> bool:
     mach.set_state("vm-start")
     MachineRepository.update_fields(mach.name, {"_is_started": 1, "started_at": now})
 
+    try:
+        from .firewall import FirewallManager
+        FirewallManager.apply_for_machine(mach)
+    except Exception:
+        pass
+
     mach.out(f"Starting virtual machine with OS {mach.os} and kernel {mach.kernel}")
 
     qemu_cmd = build_qemu_cmd(mach, pid_path, vmlog_path)

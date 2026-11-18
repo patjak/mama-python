@@ -52,9 +52,9 @@ class TestHistory(unittest.TestCase):
     def test_calculated_timeout_and_clear_for_specific_os(self):
         self._seed_history()
 
-        # m1 on os-a should have calculated timeout: 40 * 1.25 = 50s
+        # m1 on os-a should have calculated timeout: 40 * 1.5 = 60s
         timeout_before = MachineRepository.get_calculated_start_timeout("m1", "x86_64/os-a", "bm", default_timeout=240)
-        self.assertEqual(timeout_before, 50)
+        self.assertEqual(timeout_before, 60)
 
         # Clear m1 on os-a
         deleted = MachineRepository.clear_boot_history("m1", os_name="x86_64/os-a")
@@ -64,9 +64,9 @@ class TestHistory(unittest.TestCase):
         timeout_after = MachineRepository.get_calculated_start_timeout("m1", "x86_64/os-a", "bm", default_timeout=240)
         self.assertEqual(timeout_after, 240)
 
-        # m2 on os-a should still have its calculated timeout: 80 * 1.25 = 100s
+        # m2 on os-a should still have its calculated timeout: 80 * 1.5 = 120s
         timeout_m2 = MachineRepository.get_calculated_start_timeout("m2", "x86_64/os-a", "bm", default_timeout=240)
-        self.assertEqual(timeout_m2, 100)
+        self.assertEqual(timeout_m2, 120)
 
         # m1 on os-b should still have its 2 records
         records_m1_os_b = MachineRepository.get_boot_history("m1", os_name="x86_64/os-b")

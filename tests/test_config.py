@@ -20,6 +20,9 @@ class TestConfig(unittest.TestCase):
         self.orig_vm_ram = config.VM_DEFAULT_RAM_MB
         self.orig_debug = config.DEBUG
         self.orig_mtu = getattr(config, "DHCP_MTU", None)
+        self.orig_boot_timeout = getattr(config, "BOOT_MENU_TIMEOUT", 3)
+        self.orig_boot_enabled = getattr(config, "BOOT_MENU_ENABLED", True)
+        self.orig_boot_single = getattr(config, "BOOT_MENU_SINGLE_OS", False)
 
     def tearDown(self):
         # Restore original config values
@@ -28,8 +31,11 @@ class TestConfig(unittest.TestCase):
         config.VM_DEFAULT_RAM_MB = self.orig_vm_ram
         config.DEBUG = self.orig_debug
         config.DHCP_MTU = self.orig_mtu
+        config.BOOT_MENU_TIMEOUT = self.orig_boot_timeout
+        config.BOOT_MENU_ENABLED = self.orig_boot_enabled
+        config.BOOT_MENU_SINGLE_OS = self.orig_boot_single
 
-        for var in ["MAMA_HOST", "MAMA_CONF", "VM_DEFAULT_RAM_MB", "DEBUG", "DHCP_MTU", "MTU"]:
+        for var in ["MAMA_HOST", "MAMA_CONF", "VM_DEFAULT_RAM_MB", "DEBUG", "DHCP_MTU", "MTU", "BOOT_MENU_TIMEOUT", "BOOT_MENU_ENABLED", "BOOT_MENU_SINGLE_OS"]:
             if var in os.environ:
                 del os.environ[var]
 
@@ -131,6 +137,22 @@ dhcp_mtu = 9000
         os.environ["DHCP_MTU"] = "1500"
         config.load_config(conf_path=str(self.conf_file))
         self.assertEqual(config.DHCP_MTU, 1500)
+
+    def test_load_config_boot_menu(self):
+        self.conf_file.write_text(
+            """
+[mama]
+boot_menu_enabled = true
+boot_menu_timeout = 5
+boot_menu_single_os = true
+""",
+            encoding="utf-8",
+        )
+
+        config.load_config(conf_path=str(self.conf_file))
+        self.assertTrue(config.BOOT_MENU_ENABLED)
+        self.assertEqual(config.BOOT_MENU_TIMEOUT, 5)
+        self.assertTrue(config.BOOT_MENU_SINGLE_OS)
 
 
 if __name__ == "__main__":

@@ -36,6 +36,16 @@ NFS_SERVICE_NAME: str = "nfs-server"
 NFS_EXPORTS_PATH: str = "/etc/exports.d/mama.exports"
 NFS_OPTIONS: str = "rw,async,no_root_squash,no_subtree_check,fsid=0"
 
+# Firewall & Sandbox Configuration (firewalld)
+FIREWALL_ENABLED: bool = True
+FIREWALL_LAN_NETWORK: str = "192.168.1.0/24"
+FIREWALL_ADMIN_IPS: str = "192.168.2.1"
+
+# iPXE Boot Menu Configuration
+BOOT_MENU_ENABLED: bool = True
+BOOT_MENU_TIMEOUT: int = 3  # Timeout in seconds to display iPXE menu (0 to disable)
+BOOT_MENU_SINGLE_OS: bool = False  # Whether to display menu even if machine has only 1 OS
+
 # Debug Flags
 DEBUG: bool = False
 DEBUG_LOCK: bool = False
@@ -67,6 +77,8 @@ def load_config(conf_path: Optional[str] = None) -> None:
     global DHCP_ENABLED, DHCP_INTERFACE, DHCP_RANGE_START, DHCP_RANGE_END
     global DHCP_NETMASK, DHCP_LEASE_TIME, DHCP_MTU, DNSMASQ_CONF_PATH, DNSMASQ_LEASES_FILE
     global NFS_ENABLED, NFS_SERVICE_NAME, NFS_EXPORTS_PATH, NFS_OPTIONS
+    global FIREWALL_ENABLED, FIREWALL_LAN_NETWORK, FIREWALL_ADMIN_IPS
+    global BOOT_MENU_ENABLED, BOOT_MENU_TIMEOUT, BOOT_MENU_SINGLE_OS
     global DEBUG, DEBUG_LOCK, DEBUG_PID, VM_DEFAULT_RAM_MB, VM_HOST_RAM_RESERVE_MB, VM_DEFAULT_CPUS
     global START_TIMEOUT_DEFAULT, STOP_TIMEOUT, SSH_CMD_TIMEOUT, POWER_CYCLE_DELAY, RESOURCE_WAIT_TIMEOUT
 
@@ -139,6 +151,16 @@ def load_config(conf_path: Optional[str] = None) -> None:
     NFS_SERVICE_NAME = get_val("NFS_SERVICE_NAME", NFS_SERVICE_NAME)
     NFS_EXPORTS_PATH = get_val("NFS_EXPORTS_PATH", NFS_EXPORTS_PATH)
     NFS_OPTIONS = get_val("NFS_OPTIONS", NFS_OPTIONS)
+
+    # Firewall & Sandbox
+    FIREWALL_ENABLED = get_val("FIREWALL_ENABLED", FIREWALL_ENABLED, bool)
+    FIREWALL_LAN_NETWORK = get_val("FIREWALL_LAN_NETWORK", get_val("LAN_NETWORK", FIREWALL_LAN_NETWORK))
+    FIREWALL_ADMIN_IPS = get_val("FIREWALL_ADMIN_IPS", get_val("ADMIN_IPS", FIREWALL_ADMIN_IPS))
+
+    # iPXE Boot Menu
+    BOOT_MENU_ENABLED = get_val("BOOT_MENU_ENABLED", BOOT_MENU_ENABLED, bool)
+    BOOT_MENU_TIMEOUT = get_val("BOOT_MENU_TIMEOUT", BOOT_MENU_TIMEOUT, int)
+    BOOT_MENU_SINGLE_OS = get_val("BOOT_MENU_SINGLE_OS", BOOT_MENU_SINGLE_OS, bool)
 
     # Debug Flags
     DEBUG = get_val("DEBUG", DEBUG, bool)

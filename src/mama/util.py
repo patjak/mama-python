@@ -63,6 +63,36 @@ class Util:
         raise ValueError("Exhausted auto-generated MAC address space (de:ad:be:ef:00:01 - de:ad:be:ef:ff:ff)")
 
     @staticmethod
+    def generate_auto_ip(
+        existing_ips: Optional[Iterable[str]] = None,
+        start_ip: Optional[str] = None,
+        end_ip: Optional[str] = None,
+    ) -> str:
+        """Generate next available IPv4 address within the DHCP range (defaults to DHCP_RANGE_START - DHCP_RANGE_END)."""
+        from . import config
+
+        if existing_ips is None:
+            existing_ips = set()
+        normalized_existing = {str(ip).strip() for ip in existing_ips if ip and str(ip).strip()}
+
+        start_str = start_ip or getattr(config, "DHCP_RANGE_START", "192.168.2.100")
+        end_str = end_ip or getattr(config, "DHCP_RANGE_END", "192.168.2.200")
+        gateway = getattr(config, "MAMA_HOST", "192.168.2.1")
+
+        start_val = int(ipaddress.IPv4Address(start_str))
+        end_val = int(ipaddress.IPv4Address(end_str))
+
+        if start_val > end_val:
+            start_val, end_val = end_val, start_val
+
+        for ip_int in range(start_val, end_val + 1):
+            candidate = str(ipaddress.IPv4Address(ip_int))
+            if candidate != gateway and candidate not in normalized_existing:
+                return candidate
+
+        raise ValueError(f"Exhausted auto-generated IP address space ({start_str} - {end_str})")
+
+    @staticmethod
     def pad_str(val: Any, length: int) -> str:
         """Pad a string or value with trailing spaces to the specified length."""
         return str(val if val is not None else "").ljust(length)

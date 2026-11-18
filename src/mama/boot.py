@@ -8,10 +8,11 @@ import urllib.parse
 
 from . import config
 from . import net_mgr
-from .bootinfo import bootinfo
+from .bootinfo import bootinfo, generate_ipxe_menu
 from .dhcp import DnsmasqManager
 from .machine import Machine
 from .nfs import NfsManager
+from .os_mgr import Os
 from .repository import MachineRepository
 
 
@@ -113,7 +114,44 @@ class iPXEHandler(BaseHTTPRequestHandler):
             sys.stderr.write(f"[boot.py] Error setting state for MAC {mac}: {e}\n")
 
         MachineRepository.load()
+        mach = Machine.find_by_mac(mac)
 
+        menu_param = params.get("menu", ["1"])[0].lower()
+        skip_menu = menu_param in ("0", "false", "no")
+        os_param = params.get("os", [None])[0]
+
+        # 1. If an OS was explicitly requested (e.g. from iPXE menu selection):
+        if mach and os_param:
+            chosen_os = os_param.strip()
+            if chosen_os and chosen_os != mach.os:
+                parts = chosen_os.split("/", 1)
+                arch = parts[0]
+                os_name = parts[1] if len(parts) > 1 else ""
+                if Os.is_runnable(arch, os_name, mach):
+                    mach.set("os", chosen_os)
+
+        # The machine has a lease by now, so (re)bind it to its profile for the OS it is booting.
+        # At 'mama start' the IP may still be unknown, which would leave it unfiltered.
+        if mach and getattr(config, "FIREWALL_ENABLED", True):
+            try:
+                from .firewall import FirewallManager
+                FirewallManager.apply_for_machine(mach)
+            except Exception as fe:
+                sys.stderr.write(f"[boot.py] Error applying firewall for {mach.name}: {fe}\n")
+
+        # 2. Check if we should display the interactive iPXE boot menu
+        menu_timeout = getattr(config, "BOOT_MENU_TIMEOUT", 3)
+        menu_enabled = getattr(config, "BOOT_MENU_ENABLED", True)
+        menu_single_os = getattr(config, "BOOT_MENU_SINGLE_OS", False)
+
+        if mach and mach.os != "NONE/NONE" and menu_enabled and menu_timeout > 0 and not skip_menu:
+            installed = mach.get_installed_oses()
+            if len(installed) > 1 or (len(installed) == 1 and menu_single_os):
+                response = generate_ipxe_menu(mach, server_ip, server_port, timeout_secs=menu_timeout)
+                self._send_response(200, response)
+                return
+
+        # 3. Direct boot
         try:
             kernel, initrd, append = bootinfo(mac, server_ip, server_port)
             response = f"#!ipxe\ninitrd {initrd} ||\nkernel {kernel} {append} ||\nboot || shell\n"
@@ -178,6 +216,12 @@ def main() -> None:
     if getattr(config, "NFS_ENABLED", True):
         sys.stderr.write("[boot.py] Synchronizing NFS server exports...\n")
         NfsManager.reload_or_restart()
+
+    if getattr(config, "FIREWALL_ENABLED", True):
+        from .firewall import FirewallManager
+        if FirewallManager.is_available():
+            sys.stderr.write("[boot.py] Synchronizing firewalld profiles and active machine rules...\n")
+            FirewallManager.sync()
 
     print(f"Starting MAMA iPXE Server on http://{bind_addr}:{port}...")
     server = ThreadingHTTPServer((bind_addr, port), iPXEHandler)

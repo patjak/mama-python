@@ -262,4 +262,9 @@ class DnsmasqManager:
                     debug(f"[DHCP] Auto-discovered IP {assigned_ip} for {m_data['name']} from DHCP lease")
                     updated_count += 1
 
+        if updated_count > 0:
+            from .util import Util
+            if Util.is_root():
+                cls.write_config()
+
         return updated_count

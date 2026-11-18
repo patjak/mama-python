@@ -39,7 +39,7 @@ class TestInventoryCommands(unittest.TestCase):
     def test_cmd_new_unprivileged(
         self, mock_confirm, mock_select, mock_text, mock_archs, mock_is_root, mock_run, mock_dnsmasq
     ):
-        mock_text.return_value.ask.side_effect = ["box-dev", "00:11:22:33:44:55"]
+        mock_text.return_value.ask.side_effect = ["box-dev", "00:11:22:33:44:55", "192.168.2.110"]
         mock_select.return_value.ask.return_value = "x86_64"
         mock_confirm.return_value.ask.return_value = True
 
@@ -49,6 +49,7 @@ class TestInventoryCommands(unittest.TestCase):
         m = MachineRepository.get_by_name("box-dev")
         self.assertIsNotNone(m)
         self.assertEqual(m["mac"], "00:11:22:33:44:55")
+        self.assertEqual(m["ip"], "192.168.2.110")
 
         # No sudo command and no privileged dnsmasq reload should be invoked
         mock_run.assert_not_called()
@@ -86,6 +87,30 @@ class TestInventoryCommands(unittest.TestCase):
         existing_upper = {"DE:AD:BE:EF:00:01"}
         self.assertEqual(Util.generate_auto_mac(existing_upper), "de:ad:be:ef:00:02")
 
+    def test_util_generate_auto_ip(self):
+        from mama.util import Util
+
+        # Default start at 192.168.2.100
+        self.assertEqual(Util.generate_auto_ip([]), "192.168.2.100")
+
+        # Skip existing
+        existing = {"192.168.2.100", "192.168.2.101"}
+        self.assertEqual(Util.generate_auto_ip(existing), "192.168.2.102")
+
+        # Custom range
+        self.assertEqual(
+            Util.generate_auto_ip(["10.0.0.10"], start_ip="10.0.0.10", end_ip="10.0.0.12"),
+            "10.0.0.11",
+        )
+
+        # Range exhaustion raises ValueError
+        with self.assertRaises(ValueError):
+            Util.generate_auto_ip(
+                ["10.0.0.1", "10.0.0.2"],
+                start_ip="10.0.0.1",
+                end_ip="10.0.0.2",
+            )
+
     @patch("mama.cli_commands.DnsmasqManager.reload_or_restart")
     @patch("mama.cli_commands.subprocess.run")
     @patch("mama.cli_commands.Util.is_root", return_value=False)
@@ -99,19 +124,58 @@ class TestInventoryCommands(unittest.TestCase):
         mock_select.return_value.ask.return_value = "x86_64"
         mock_confirm.return_value.ask.return_value = False
 
-        # First machine with empty MAC prompt -> de:ad:be:ef:00:01
-        mock_text.return_value.ask.side_effect = ["box-auto-1", ""]
+        # First machine with empty MAC & IP prompts -> de:ad:be:ef:00:01 & 192.168.2.100
+        mock_text.return_value.ask.side_effect = ["box-auto-1", "", ""]
         cmd_new()
         m1 = MachineRepository.get_by_name("box-auto-1")
         self.assertIsNotNone(m1)
         self.assertEqual(m1["mac"], "de:ad:be:ef:00:01")
+        self.assertEqual(m1["ip"], "192.168.2.100")
 
-        # Second machine with empty MAC prompt -> de:ad:be:ef:00:02
-        mock_text.return_value.ask.side_effect = ["box-auto-2", "   "]
+        # Second machine with empty MAC & IP prompts -> de:ad:be:ef:00:02 & 192.168.2.101
+        mock_text.return_value.ask.side_effect = ["box-auto-2", "   ", "   "]
         cmd_new()
         m2 = MachineRepository.get_by_name("box-auto-2")
         self.assertIsNotNone(m2)
         self.assertEqual(m2["mac"], "de:ad:be:ef:00:02")
+        self.assertEqual(m2["ip"], "192.168.2.101")
+
+    def test_persistent_ip_retained_on_stop(self):
+        from mama.cli_commands import cmd_list
+        from mama.machine import Machine
+
+        MachineRepository.upsert_machine({
+            "name": "persist-box",
+            "mac": "de:ad:be:ef:00:50",
+            "ip": "192.168.2.155",
+            "state": "online",
+            "_is_started": 1,
+        })
+
+        mach = Machine("persist-box")
+        mach.load()
+        self.assertEqual(mach.ip, "192.168.2.155")
+
+        # Calling clear() preserves persistent IP
+        mach.clear()
+        m_row = MachineRepository.get_by_name("persist-box")
+        self.assertEqual(m_row["ip"], "192.168.2.155")
+        self.assertEqual(m_row["_is_started"], 0)
+        self.assertEqual(m_row["state"], "offline")
+
+        # Calling get_state() while offline preserves IP
+        mach.load()
+        state = mach.get_state()
+        self.assertEqual(state, "offline")
+        self.assertEqual(mach.ip, "192.168.2.155")
+
+        # Calling get_ip() while offline returns persistent IP
+        self.assertEqual(mach.get_ip(), "192.168.2.155")
+
+        # cmd_list(fast=True) preserves persistent IP
+        cmd_list(fast=True)
+        m_row2 = MachineRepository.get_by_name("persist-box")
+        self.assertEqual(m_row2["ip"], "192.168.2.155")
 
     def test_set_machine_name_success(self):
         from mama.machine import Machine
