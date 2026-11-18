@@ -84,6 +84,7 @@ class TestBootServer(unittest.TestCase):
         self.assertIn("item --key d --default opt_default [Default] x86_64/os1", script)
         self.assertIn("item --key 1 opt_1 x86_64/os2", script)
         self.assertIn("item --key 2 opt_2 x86_64/os3", script)
+        self.assertIn("item --key n opt_none NONE/NONE (Skip PXE boot)", script)
         self.assertIn("item --key b bios Exit iPXE (Boot Next Device)", script)
         self.assertIn("item --key s shell Drop to iPXE Shell", script)
 
@@ -92,6 +93,7 @@ class TestBootServer(unittest.TestCase):
         self.assertIn("chain --replace http://192.168.2.1:8080/boot.py?mac=de:ad:be:ef:11:22&os=x86_64/os1&menu=0", script)
         self.assertIn("chain --replace http://192.168.2.1:8080/boot.py?mac=de:ad:be:ef:11:22&os=x86_64/os2&menu=0", script)
         self.assertIn("chain --replace http://192.168.2.1:8080/boot.py?mac=de:ad:be:ef:11:22&os=x86_64/os3&menu=0", script)
+        self.assertIn("chain --replace http://192.168.2.1:8080/boot.py?mac=de:ad:be:ef:11:22&os=NONE/NONE&menu=0", script)
 
     @patch("mama.machine.Machine.find_by_mac")
     @patch("mama.machine.Machine.set_state_by_mac")
@@ -154,6 +156,25 @@ class TestBootServer(unittest.TestCase):
 
         mach.set.assert_called_with("os", "x86_64/tumbleweed")
         mock_apply_fw.assert_called_once_with(mach)
+
+    @patch("mama.firewall.FirewallManager.apply_for_machine")
+    @patch("mama.os_mgr.Os.is_runnable", return_value=False)
+    @patch("mama.boot.bootinfo", side_effect=SystemExit(1))
+    @patch("mama.machine.Machine.find_by_mac")
+    @patch("mama.machine.Machine.set_state_by_mac")
+    def test_do_get_selecting_none_skips_pxe(self, mock_set_state, mock_find, mock_bootinfo, mock_runnable, mock_apply_fw):
+        mach = MagicMock(spec=Machine)
+        mach.name = "multi-box"
+        mach.mac = "de:ad:be:ef:01:02"
+        mach.os = "x86_64/claude"
+        mock_find.return_value = mach
+
+        handler = DummyHandler(path="/boot.py?mac=de:ad:be:ef:01:02&os=NONE/NONE&menu=0")
+        handler.do_GET()
+
+        body = handler.wfile.getvalue().decode("utf-8")
+        mach.set.assert_called_with("os", "NONE/NONE")
+        self.assertIn("exit 1", body)
 
     @patch("mama.boot.bootinfo")
     @patch("mama.machine.Machine.find_by_mac")

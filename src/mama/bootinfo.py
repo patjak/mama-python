@@ -96,6 +96,7 @@ def generate_ipxe_menu(
         lines.append(f"item {key_flag}opt_{idx} {os_name}")
 
     lines.extend([
+        "item --key n opt_none NONE/NONE (Skip PXE boot)",
         "item --gap -- ----------------------------------------------------",
         "item --key b bios Exit iPXE (Boot Next Device)",
         "item --key s shell Drop to iPXE Shell",
@@ -115,6 +116,9 @@ def generate_ipxe_menu(
         ])
 
     lines.extend([
+        ":opt_none",
+        f"chain --replace http://{http_host}/boot.py?mac={mach.mac}&os=NONE/NONE&menu=0 || goto failed",
+        "",
         ":bios",
         "exit 1",
         "",

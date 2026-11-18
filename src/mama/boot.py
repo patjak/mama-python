@@ -127,7 +127,7 @@ class iPXEHandler(BaseHTTPRequestHandler):
                 parts = chosen_os.split("/", 1)
                 arch = parts[0]
                 os_name = parts[1] if len(parts) > 1 else ""
-                if Os.is_runnable(arch, os_name, mach):
+                if chosen_os == "NONE/NONE" or Os.is_runnable(arch, os_name, mach):
                     mach.set("os", chosen_os)
 
         # The machine has a lease by now, so (re)bind it to its profile for the OS it is booting.
