@@ -29,6 +29,8 @@ ALL_VALUES = ("*", "all", "any")
 class FirewallManager:
     """Manages system-level firewall policies and per-machine runtime sandboxing using firewalld."""
 
+    _direct_access: Optional[bool] = None
+
     @classmethod
     def is_available(cls) -> bool:
         """Check if firewall-cmd is installed and executable."""
@@ -37,13 +39,27 @@ class FirewallManager:
         return shutil.which("firewall-cmd") is not None
 
     @classmethod
+    def has_direct_access(cls) -> bool:
+        """True if firewall-cmd works without sudo: as root, or via a polkit rule (see INSTALL.md)."""
+        if Util.is_root():
+            return True
+        if cls._direct_access is None:
+            try:
+                # Reading the permanent config needs the same polkit grant as changing it
+                res = subprocess.run(["firewall-cmd", "--permanent", "--get-zones"], capture_output=True, text=True)
+                cls._direct_access = res.returncode == 0
+            except OSError:
+                cls._direct_access = False
+        return cls._direct_access
+
+    @classmethod
     def run_cmd(cls, args: List[str]) -> Tuple[int, str, str]:
-        """Execute a firewall-cmd command, prepending sudo if unprivileged."""
+        """Execute a firewall-cmd command, prepending sudo if it can't be run directly."""
         base_cmd = ["firewall-cmd"] + args
-        if not Util.is_root():
-            cmd = ["sudo", "-n"] + base_cmd
-        else:
+        if cls.has_direct_access():
             cmd = base_cmd
+        else:
+            cmd = ["sudo", "-n"] + base_cmd
 
         try:
             res = subprocess.run(cmd, capture_output=True, text=True)

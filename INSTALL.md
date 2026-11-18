@@ -116,6 +116,30 @@ echo "net.ipv4.ip_forward = 1" | sudo tee /etc/sysctl.d/99-mama.conf
 sudo sysctl -p /etc/sysctl.d/99-mama.conf
 ```
 
+### Step 3.3: Allow MAMA to Manage Firewall Profiles Without Root (Optional)
+MAMA applies firewall profiles (`mama firewall ...`) and binds machines to them on start/stop using `firewall-cmd`. Without extra permissions, it runs `sudo mama firewall sync` and asks for your password, and `mama start` run as a normal user can't sandbox the machine unless sudo needs no password.
+
+A polkit rule lets members of the `mama` group manage firewalld directly:
+
+```bash
+sudo groupadd -f mama
+sudo usermod -aG mama $USER   # log out and back in afterwards
+
+sudo tee /etc/polkit-1/rules.d/50-mama-firewalld.rules > /dev/null << 'EOF'
+// Let members of the 'mama' group configure firewalld without a password
+polkit.addRule(function(action, subject) {
+    if (action.id.indexOf("org.fedoraproject.FirewallD1.") == 0 &&
+        subject.isInGroup("mama")) {
+        return polkit.Result.YES;
+    }
+});
+EOF
+```
+
+Verify as your normal user (no sudo): `firewall-cmd --permanent --get-zones` should list the zones. MAMA detects this automatically and stops using sudo for firewall changes.
+
+> **Note:** This grants full control over firewalld (not root) to the `mama` group: members can open ports on the host or disable filtering.
+
 ---
 
 ## 4. Install MAMA

@@ -1184,8 +1184,9 @@ def cmd_nfs(nfs_action: Optional[str]) -> None:
 def sync_firewall() -> bool:
     """Apply firewall profile/assignment changes to firewalld.
 
-    As root this syncs directly; otherwise it runs 'sudo mama firewall sync',
-    which asks for the password.
+    Syncs directly when firewall-cmd works without sudo (root, or the polkit
+    rule from INSTALL.md); otherwise runs 'sudo mama firewall sync', which
+    asks for the password.
     """
     from .firewall import FirewallManager
 
@@ -1193,7 +1194,7 @@ def sync_firewall() -> bool:
         out("Note: firewalld is unavailable or disabled; no rules were applied.")
         return True
 
-    if Util.is_root():
+    if FirewallManager.has_direct_access():
         if not FirewallManager.sync():
             return False
         out("Firewalld rules synchronized.")
