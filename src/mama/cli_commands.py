@@ -1383,11 +1383,81 @@ def run_firewall_tui() -> None:
         except SystemExit:
             pass
 
+    def prompt_profile_fields(base: dict) -> Optional[dict]:
+        """Ask for all profile settings, pre-filled from `base`. Returns None if cancelled (Ctrl-C)."""
+        p_name = base["name"]
+        desc = questionary.text("Description:", default=base.get("description") or "").ask()
+        if desc is None:
+            return None
+
+        default_admin = getattr(config, "FIREWALL_ADMIN_IPS", "192.168.2.1")
+        admin_ips = questionary.text(
+            f"Admin SSH IPs, '*' for open access (comma-separated, empty for '{default_admin}'):",
+            default=base.get("admin_ips") or "",
+        ).ask()
+        if admin_ips is None:
+            return None
+
+        default_lan = getattr(config, "FIREWALL_LAN_NETWORK", "192.168.1.0/24")
+        blocked_lan = questionary.text(
+            f"LAN/Subnets to block (comma-separated, empty for '{default_lan}'):",
+            default=base.get("blocked_subnets") or "",
+        ).ask()
+        if blocked_lan is None:
+            return None
+
+        allowed_ports = questionary.text(
+            "Allowed Outbound Ports (e.g. '80/tcp,443/tcp', '*' for all, empty for none):",
+            default=base.get("allowed_out_ports") or "",
+        ).ask()
+        if allowed_ports is None:
+            return None
+
+        allow_dns = questionary.confirm("Allow Outbound DNS?", default=bool(base.get("allow_dns", True))).ask()
+        if allow_dns is None:
+            return None
+        allow_infra = questionary.confirm(
+            "Allow MAMA host infrastructure access (DHCP, TFTP, HTTP boot, NFS)?",
+            default=bool(base.get("allow_mama_infra", True)),
+        ).ask()
+        if allow_infra is None:
+            return None
+
+        new_prof = {
+            "name": p_name,
+            "description": desc.strip(),
+            "admin_ips": admin_ips.strip(),
+            "blocked_subnets": blocked_lan.strip(),
+            "allowed_out_ports": allowed_ports.strip(),
+            "allow_dns": allow_dns,
+            "allow_mama_infra": allow_infra,
+        }
+
+        console.print()
+        console.print(FirewallManager.format_profile_rules_table(new_prof))
+        console.print()
+
+        if not questionary.confirm(f"Save profile '{p_name}'?").ask():
+            return None
+        return new_prof
+
+    def save_profile(prof: dict, verb: str) -> None:
+        MachineRepository.upsert_firewall_profile(prof)
+        out(f"Profile '{prof['name']}' {verb} successfully.")
+        if Util.is_root() and FirewallManager.is_available():
+            if FirewallManager.ensure_profile_zone(prof):
+                out("Firewalld rules updated.")
+            else:
+                error("Failed to update firewalld rules. Run 'sudo mama firewall sync --debug' for details.")
+        else:
+            out("Note: Run 'sudo mama firewall sync' to apply the profile in firewalld.")
+
     while True:
         choices = [
             "View Profiles & Assignments",
             "Assign Profile to Machine + OS",
             "Create New Firewall Profile",
+            "Edit Firewall Profile",
             "Inspect Profile Rules Breakdown",
             "Delete Firewall Profile",
             "Unassign Profile",
@@ -1469,54 +1539,27 @@ def run_firewall_tui() -> None:
             if not p_name:
                 continue
 
-            desc = questionary.text("Description:").ask() or ""
+            new_prof = prompt_profile_fields({"name": p_name, "allowed_out_ports": "80/tcp,443/tcp"})
+            if new_prof:
+                save_profile(new_prof, "created")
+            questionary.press_any_key_to_continue().ask()
 
-            default_admin = getattr(config, "FIREWALL_ADMIN_IPS", "192.168.2.1")
-            admin_ips = questionary.text(
-                f"Admin SSH IPs on 192.168.2.0/24 (comma-separated, empty for '{default_admin}'):"
-            ).ask() or ""
-
-            default_lan = getattr(config, "FIREWALL_LAN_NETWORK", "192.168.1.0/24")
-            blocked_lan = questionary.text(
-                f"LAN/Subnets to block (comma-separated, empty for '{default_lan}'):"
-            ).ask() or ""
-
-            allowed_ports = questionary.text(
-                "Allowed Outbound Ports (e.g. '80/tcp,443/tcp', empty for none):",
-                default="80/tcp,443/tcp",
-            ).ask() or ""
-
-            allow_dns = questionary.confirm("Allow Outbound DNS?", default=True).ask()
-            allow_infra = questionary.confirm(
-                "Allow MAMA host infrastructure access (DHCP, TFTP, HTTP boot, NFS)?",
-                default=True,
-            ).ask()
-
-            new_prof = {
-                "name": p_name,
-                "description": desc,
-                "admin_ips": admin_ips,
-                "blocked_subnets": blocked_lan,
-                "allowed_out_ports": allowed_ports,
-                "allow_dns": allow_dns,
-                "allow_mama_infra": allow_infra,
-            }
-
-            console.print()
-            console.print(FirewallManager.format_profile_rules_table(new_prof))
-            console.print()
-
-            confirm = questionary.confirm(f"Save profile '{p_name}'?").ask()
-            if confirm:
-                MachineRepository.upsert_firewall_profile(new_prof)
-                out(f"Profile '{p_name}' created successfully.")
-                if Util.is_root() and FirewallManager.is_available():
-                    if FirewallManager.ensure_profile_zone(new_prof):
-                        out("Firewalld zone created.")
-                    else:
-                        error("Failed to create firewalld zone. Run 'sudo mama firewall sync --debug' for details.")
-                else:
-                    out("Note: Run 'sudo mama firewall sync' to create the zone in firewalld.")
+        elif ans == "Edit Firewall Profile":
+            profiles = MachineRepository.get_firewall_profiles()
+            editable = [p["name"] for p in profiles if p["name"] != "none"]
+            if not editable:
+                out("No profiles available to edit.")
+            else:
+                p_edit = questionary.select("Select profile to edit:", choices=editable).ask()
+                prof = MachineRepository.get_firewall_profile(p_edit) if p_edit else None
+                if prof:
+                    if prof.get("is_builtin"):
+                        out(f"Note: '{p_edit}' is a built-in profile; your changes replace its default rules.")
+                    console.print(FirewallManager.format_profile_rules_table(prof))
+                    console.print()
+                    new_prof = prompt_profile_fields(prof)
+                    if new_prof:
+                        save_profile(new_prof, "updated")
             questionary.press_any_key_to_continue().ask()
 
         elif ans == "Delete Firewall Profile":

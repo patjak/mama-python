@@ -561,5 +561,52 @@ class TestFirewallCLI(unittest.TestCase):
         self.assertEqual(prof["allowed_out_ports"], "80/tcp,443/tcp")
 
 
+    @patch("mama.cli_commands.Util.is_root", return_value=False)
+    @patch("questionary.press_any_key_to_continue")
+    @patch("questionary.confirm")
+    @patch("questionary.text")
+    @patch("questionary.select")
+    def test_run_firewall_tui_edit_profile(self, mock_select, mock_text, mock_confirm, mock_pause, mock_is_root):
+        from mama.cli_commands import run_firewall_tui
+
+        mock_select.return_value.ask.side_effect = ["Edit Firewall Profile", "sandbox", "Exit"]
+        mock_text.return_value.ask.side_effect = [
+            "Edited sandbox",     # Description
+            "192.168.1.50",       # Admin IPs
+            "10.0.0.0/8",         # Blocked Subnets
+            "443/tcp",            # Outbound Ports
+        ]
+        mock_confirm.return_value.ask.side_effect = [False, True, True]  # DNS, Infra, Save
+
+        run_firewall_tui()
+
+        # Prompts are pre-filled with the current values
+        self.assertEqual(mock_text.call_args_list[3].kwargs["default"], "80/tcp,443/tcp")
+
+        prof = MachineRepository.get_firewall_profile("sandbox")
+        self.assertEqual(prof["description"], "Edited sandbox")
+        self.assertEqual(prof["admin_ips"], "192.168.1.50")
+        self.assertEqual(prof["blocked_subnets"], "10.0.0.0/8")
+        self.assertEqual(prof["allowed_out_ports"], "443/tcp")
+        self.assertEqual(prof["allow_dns"], 0)
+        self.assertEqual(prof["is_builtin"], 1)
+
+    @patch("questionary.press_any_key_to_continue")
+    @patch("questionary.confirm")
+    @patch("questionary.text")
+    @patch("questionary.select")
+    def test_run_firewall_tui_edit_cancelled(self, mock_select, mock_text, mock_confirm, mock_pause):
+        from mama.cli_commands import run_firewall_tui
+
+        before = MachineRepository.get_firewall_profile("sandbox")
+        mock_select.return_value.ask.side_effect = ["Edit Firewall Profile", "sandbox", "Exit"]
+        mock_text.return_value.ask.side_effect = ["Changed", "", "", "*"]
+        mock_confirm.return_value.ask.side_effect = [None]  # Ctrl-C at the DNS prompt
+
+        run_firewall_tui()
+
+        self.assertEqual(MachineRepository.get_firewall_profile("sandbox"), before)
+
+
 if __name__ == "__main__":
     unittest.main()
