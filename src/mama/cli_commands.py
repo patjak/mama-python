@@ -1181,6 +1181,31 @@ def cmd_nfs(nfs_action: Optional[str]) -> None:
         out("Unknown or missing NFS action. See `mama nfs --help`.")
 
 
+def sync_firewall() -> bool:
+    """Apply firewall profile/assignment changes to firewalld.
+
+    As root this syncs directly; otherwise it runs 'sudo mama firewall sync',
+    which asks for the password.
+    """
+    from .firewall import FirewallManager
+
+    if not FirewallManager.is_available():
+        out("Note: firewalld is unavailable or disabled; no rules were applied.")
+        return True
+
+    if Util.is_root():
+        if not FirewallManager.sync():
+            return False
+        out("Firewalld rules synchronized.")
+        return True
+
+    out("Running 'sudo mama firewall sync' to apply the changes to firewalld...")
+    cmd = ["sudo", "mama", "firewall", "sync"]
+    if getattr(config, "DEBUG", False):
+        cmd.append("--debug")
+    return subprocess.run(cmd).returncode == 0
+
+
 def cmd_firewall(
     fw_action: Optional[str] = None,
     machine: Optional[str] = None,
@@ -1198,13 +1223,7 @@ def cmd_firewall(
     console = Console()
 
     def sync_after_change() -> None:
-        if not Util.is_root():
-            out("Note: Run 'sudo mama firewall sync' to update firewalld configuration.")
-        elif not FirewallManager.is_available():
-            out("Note: firewalld is unavailable or disabled; no rules were applied.")
-        elif FirewallManager.sync():
-            out("Firewalld rules synchronized.")
-        else:
+        if not sync_firewall():
             fatal("Failed to synchronize firewalld rules. Run 'sudo mama firewall sync --debug' for details.")
 
     if fw_action is None:
@@ -1320,11 +1339,7 @@ def cmd_firewall(
         }
         MachineRepository.upsert_firewall_profile(data)
         out(f"Created firewall profile '{p_name}'.")
-
-        if Util.is_root() and FirewallManager.is_available():
-            if not FirewallManager.ensure_profile_zone(data):
-                fatal(f"Failed to create firewalld zone for profile '{p_name}'.")
-            out("Firewalld zone updated.")
+        sync_after_change()
 
     elif fw_action == "profile-delete":
         p_name = profile or machine
@@ -1335,20 +1350,12 @@ def cmd_firewall(
         if not success:
             fatal(msg)
         out(f"Deleted firewall profile '{p_name}'.")
-        if Util.is_root() and FirewallManager.is_available():
-            if not FirewallManager.remove_profile_zone(p_name):
-                fatal(f"Failed to remove firewalld zone for profile '{p_name}'.")
-            out("Firewalld zone removed.")
+        sync_after_change()
 
     elif fw_action == "sync":
         if not FirewallManager.is_available():
             fatal("firewall-cmd is not available or FIREWALL_ENABLED is disabled in config.")
-
-        if not Util.is_root():
-            fatal("Run with sudo ('sudo mama firewall sync') to apply changes to firewalld.")
-        if not FirewallManager.sync():
-            fatal("Failed to synchronize with firewalld.")
-        out("Firewall profiles and machine rules synchronized successfully with firewalld.")
+        sync_after_change()
 
     elif fw_action == "status":
         is_avail = FirewallManager.is_available()
@@ -1444,13 +1451,8 @@ def run_firewall_tui() -> None:
     def save_profile(prof: dict, verb: str) -> None:
         MachineRepository.upsert_firewall_profile(prof)
         out(f"Profile '{prof['name']}' {verb} successfully.")
-        if Util.is_root() and FirewallManager.is_available():
-            if FirewallManager.ensure_profile_zone(prof):
-                out("Firewalld rules updated.")
-            else:
-                error("Failed to update firewalld rules. Run 'sudo mama firewall sync --debug' for details.")
-        else:
-            out("Note: Run 'sudo mama firewall sync' to apply the profile in firewalld.")
+        if not sync_firewall():
+            error("Failed to synchronize firewalld rules. Run 'sudo mama firewall sync --debug' for details.")
 
     while True:
         choices = [

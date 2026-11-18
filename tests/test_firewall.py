@@ -480,8 +480,10 @@ class TestFirewallCLI(unittest.TestCase):
         with self.assertRaises(SystemExit):
             cmd_firewall("profile-delete", profile="sandbox")
 
+    @patch("mama.cli_commands.subprocess.run")
     @patch("mama.cli_commands.Util.is_root", return_value=False)
-    def test_cmd_firewall_profile_create_refuses_existing_and_bad_names(self, mock_is_root):
+    def test_cmd_firewall_profile_create_refuses_existing_and_bad_names(self, mock_is_root, mock_run):
+        mock_run.return_value.returncode = 0
         from mama.cli_commands import cmd_firewall
 
         before = MachineRepository.get_firewall_profile("sandbox")
@@ -495,6 +497,38 @@ class TestFirewallCLI(unittest.TestCase):
 
         cmd_firewall("profile-create", profile="new-prof")
         self.assertIsNotNone(MachineRepository.get_firewall_profile("new-prof"))
+
+    @patch("mama.firewall.FirewallManager.is_available", return_value=True)
+    @patch("mama.firewall.FirewallManager.sync")
+    @patch("mama.cli_commands.subprocess.run")
+    @patch("mama.cli_commands.Util.is_root", return_value=False)
+    def test_non_root_changes_run_sudo_sync(self, mock_is_root, mock_run, mock_sync, mock_avail):
+        from mama.cli_commands import cmd_firewall
+
+        mock_run.return_value.returncode = 0
+        cmd_firewall("assign", machine="box1", os_name="*", profile="sandbox")
+        mock_run.assert_called_once_with(["sudo", "mama", "firewall", "sync"])
+        mock_sync.assert_not_called()
+
+        # A failed (or cancelled) sudo sync is reported with a non-zero exit
+        mock_run.reset_mock()
+        mock_run.return_value.returncode = 1
+        with self.assertRaises(SystemExit):
+            cmd_firewall("unassign", machine="box1", os_name="*")
+        mock_run.assert_called_once_with(["sudo", "mama", "firewall", "sync"])
+
+    @patch("mama.firewall.FirewallManager.is_available", return_value=True)
+    @patch("mama.firewall.FirewallManager.sync", return_value=True)
+    @patch("mama.cli_commands.subprocess.run")
+    @patch("mama.cli_commands.Util.is_root", return_value=True)
+    def test_root_changes_sync_directly(self, mock_is_root, mock_run, mock_sync, mock_avail):
+        from mama.cli_commands import cmd_firewall
+
+        cmd_firewall("profile-create", profile="new-prof")
+        cmd_firewall("profile-delete", profile="new-prof")
+        cmd_firewall("sync")
+        self.assertEqual(mock_sync.call_count, 3)
+        mock_run.assert_not_called()
 
     def test_rename_and_delete_machine_update_assignments(self):
         MachineRepository.upsert_firewall_assignment("box1", "*", "sandbox")
@@ -521,12 +555,15 @@ class TestFirewallCLI(unittest.TestCase):
         self.assertEqual(args_alias.os, "x86_64/sandbox")
         self.assertEqual(args_alias.profile, "sandbox")
 
+    @patch("mama.cli_commands.subprocess.run")
     @patch("questionary.press_any_key_to_continue")
     @patch("questionary.confirm")
     @patch("questionary.text")
     @patch("questionary.select")
-    def test_run_firewall_tui_create_profile(self, mock_select, mock_text, mock_confirm, mock_pause):
+    def test_run_firewall_tui_create_profile(self, mock_select, mock_text, mock_confirm, mock_pause, mock_run):
         from mama.cli_commands import run_firewall_tui
+
+        mock_run.return_value.returncode = 0
 
         mock_pause.return_value.ask.return_value = None
 
@@ -561,13 +598,17 @@ class TestFirewallCLI(unittest.TestCase):
         self.assertEqual(prof["allowed_out_ports"], "80/tcp,443/tcp")
 
 
+    @patch("mama.firewall.FirewallManager.is_available", return_value=True)
+    @patch("mama.cli_commands.subprocess.run")
     @patch("mama.cli_commands.Util.is_root", return_value=False)
     @patch("questionary.press_any_key_to_continue")
     @patch("questionary.confirm")
     @patch("questionary.text")
     @patch("questionary.select")
-    def test_run_firewall_tui_edit_profile(self, mock_select, mock_text, mock_confirm, mock_pause, mock_is_root):
+    def test_run_firewall_tui_edit_profile(self, mock_select, mock_text, mock_confirm, mock_pause, mock_is_root, mock_run, mock_avail):
         from mama.cli_commands import run_firewall_tui
+
+        mock_run.return_value.returncode = 0
 
         mock_select.return_value.ask.side_effect = ["Edit Firewall Profile", "sandbox", "Exit"]
         mock_text.return_value.ask.side_effect = [
@@ -590,6 +631,9 @@ class TestFirewallCLI(unittest.TestCase):
         self.assertEqual(prof["allowed_out_ports"], "443/tcp")
         self.assertEqual(prof["allow_dns"], 0)
         self.assertEqual(prof["is_builtin"], 1)
+
+        # Saving applies the change through 'sudo mama firewall sync'
+        mock_run.assert_called_once_with(["sudo", "mama", "firewall", "sync"])
 
     @patch("questionary.press_any_key_to_continue")
     @patch("questionary.confirm")
