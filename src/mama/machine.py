@@ -42,6 +42,8 @@ class Machine:
     start_timeout_default: ClassVar[int] = 4 * 60
     stop_timeout_default: ClassVar[int] = 30
     ssh_cmd_timeout: ClassVar[int] = 1 * 60
+    # Exit code when no ssh connection could be made, the same one ssh uses
+    ssh_unavailable_code: ClassVar[int] = 255
     power_cycle_delay: ClassVar[int] = 30
     resource_wait_timeout: ClassVar[int] = 20 * 60 * 60
 
@@ -1170,17 +1172,17 @@ class Machine:
         timeout_mins: Optional[int] = None,
         allocate_pty: bool = False,
         stdin_data: Optional[str] = None,
-    ) -> Union[int, bool]:
+    ) -> int:
         if self.get_ssh_status() != "open":
             if not self.wait_for_state("online", 30, dont_print=True):
                 self.error("Unable to execute ssh cmd since machine is not online.")
-                return False
+                return self.ssh_unavailable_code
 
         self.debug(f"ssh: {cmd}")
         ip = self.get_ip()
         if not ip:
             self.error("No IP address available to execute ssh cmd.")
-            return False
+            return self.ssh_unavailable_code
 
         effective_timeout = timeout_mins if timeout_mins is not None else self.ssh_cmd_timeout
 
@@ -1204,7 +1206,7 @@ class Machine:
         no_timeout: bool = False,
         timeout_mins: Optional[int] = None,
         allocate_pty: bool = False,
-    ) -> Union[int, bool]:
+    ) -> int:
         """Execute a multi-line shell script in a single remote subshell via SSH."""
         return self.ssh_cmd(
             cmd="bash -es",

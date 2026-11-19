@@ -159,6 +159,21 @@ export RUN_ID="123"
         self.assertIn("export JOB=test-job", called_script)
         self.assertIn("export MACH=box1", called_script)
 
+    def test_execute_fails_when_device_is_not_online(self):
+        mach = Machine(name="box1", ip="192.168.2.55", is_started=True, state="unresp")
+        mach.get_ssh_status = MagicMock(return_value="closed")
+        mach.wait_for_state = MagicMock(return_value=False)
+        mach.load = MagicMock()
+        mach.stop = MagicMock(return_value=True)
+
+        with patch("mama.net_mgr.run_ssh_cmd") as mock_run_ssh:
+            self.assertEqual(mach.ssh_script("true\n"), Machine.ssh_unavailable_code)
+            success = Job("test-job").execute("[DEVICE]\ntrue\n", mach=mach, worker=False)
+
+        self.assertFalse(success)
+        mock_run_ssh.assert_not_called()
+        mach.stop.assert_called()
+
     def test_job_get_env(self):
         mach = MagicMock(spec=Machine)
         mach.name = "dut1"
