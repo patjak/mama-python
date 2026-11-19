@@ -121,7 +121,7 @@ def main() -> None:
             parser.parse_args(["job", "--help"])
 
     elif args.command == "build-os":
-        builder.build_os(
+        if not builder.build_os(
             arch=args.arch,
             os_name=args.os,
             builder=args.builder,
@@ -130,10 +130,11 @@ def main() -> None:
             kernel_branch=getattr(args, "kernel_branch", None),
             kernel_config=getattr(args, "kernel_config", None),
             clean=getattr(args, "clean", False),
-        )
+        ):
+            sys.exit(1)
 
     elif args.command == "run-os-build-script":
-        builder.run_os_build_script(
+        if not builder.run_os_build_script(
             arch=args.arch,
             os_name=args.os,
             packages=args.packages,
@@ -141,7 +142,8 @@ def main() -> None:
             kernel_branch=getattr(args, "kernel_branch", None),
             kernel_config=getattr(args, "kernel_config", None),
             clean=getattr(args, "clean", False),
-        )
+        ):
+            sys.exit(1)
 
     elif args.command == "install-os":
         cli_commands.cmd_install_os(

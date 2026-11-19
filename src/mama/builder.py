@@ -63,8 +63,11 @@ def build_os(
     kernel_branch: Optional[str] = None,
     kernel_config: Optional[str] = None,
     clean: bool = False,
-) -> None:
-    """Build a deployable OS locally or delegate to a designated worker/builder machine."""
+) -> bool:
+    """
+    Build a deployable OS locally or delegate to a designated worker/builder
+    machine. Returns True if the OS was built.
+    """
     if not Arch.is_buildable(arch):
         fatal(f"Invalid architecture: {arch}")
 
@@ -74,7 +77,7 @@ def build_os(
     if kernel_repo:
         # Custom kernel repository must be built locally on the MAMA server
         out(f"Building OS '{arch}/{os_name}' with custom kernel from '{kernel_repo}' on MAMA server...")
-        run_os_build_script(
+        return run_os_build_script(
             arch,
             os_name,
             packages=packages,
@@ -83,7 +86,6 @@ def build_os(
             kernel_config=kernel_config,
             clean=clean,
         )
-        return
 
     if isinstance(builder, Machine):
         builder_mach = builder
@@ -97,12 +99,15 @@ def build_os(
     sudo_prefix = [] if Util.is_root() else ["sudo"]
 
     if mama_arch == arch and builder_mach.only_vm:
-        run_os_build_script(arch, os_name, packages=packages, clean=clean)
-    else:
-        cmd = sudo_prefix + ["mama", "job", "os-builder", "run", builder_mach.name, arch, os_name]
-        if packages:
-            cmd.extend(["--args", packages])
-        subprocess.run(cmd)
+        return run_os_build_script(arch, os_name, packages=packages, clean=clean)
+
+    cmd = sudo_prefix + ["mama", "job", "os-builder", "run", builder_mach.name, arch, os_name]
+    if packages:
+        cmd.extend(["--args", packages])
+    if subprocess.run(cmd).returncode != 0:
+        error(f"Failed to build os {arch}/{os_name} on {builder_mach.name}")
+        return False
+    return True
 
 
 def is_proxy_available(host: str, port: int, timeout: float = 0.5) -> bool:
@@ -454,8 +459,11 @@ def run_os_build_script(
     kernel_branch: Optional[str] = None,
     kernel_config: Optional[str] = None,
     clean: bool = False,
-) -> None:
-    """Execute local Kiwi-ng build, mount proc/sys, chroot dracut initramfs generation, and install authorized_keys."""
+) -> bool:
+    """
+    Execute local Kiwi-ng build, mount proc/sys, chroot dracut initramfs
+    generation, and install authorized_keys. Returns True if the OS was built.
+    """
     packages_list = [f"--add-package={p}" for p in packages.split()]
 
     desc_path = os.path.join(config.MAMA_PATH, "os-descriptions", "")
@@ -502,7 +510,7 @@ def run_os_build_script(
         if res.returncode != 0:
             error("Failed to build os with kiwi")
             subprocess.run(sudo_prefix + ["rm", "-Rf", str(tmp_dir)])
-            return
+            return False
 
         with console.status("[bold cyan]Mounting procfs and sysfs...[/bold cyan]"):
             pass
@@ -512,7 +520,7 @@ def run_os_build_script(
             if not config_files and not kernel_repo:
                 error("Failed to find /boot/config-*")
                 subprocess.run(sudo_prefix + ["rm", "-Rf", str(tmp_dir)])
-                return
+                return False
 
             for cfg in sorted(config_files):
                 kver = cfg.name.split("config-", 1)[1]
@@ -522,7 +530,7 @@ def run_os_build_script(
                 if res.returncode != 0:
                     error(f"Failed to run dracut -f for {kver} inside chroot")
                     subprocess.run(sudo_prefix + ["rm", "-Rf", str(tmp_dir)])
-                    return
+                    return False
 
         if kernel_repo:
             custom_kver = deploy_kernel_to_rootfs(
@@ -536,7 +544,7 @@ def run_os_build_script(
             if not custom_kver:
                 error("Custom kernel build failed. Aborting OS build.")
                 subprocess.run(sudo_prefix + ["rm", "-Rf", str(tmp_dir)])
-                return
+                return False
 
         res = subprocess.run(sudo_prefix + ["rm", "-Rf", str(target)])
         if res.returncode != 0:
@@ -551,7 +559,7 @@ def run_os_build_script(
         if res.returncode != 0:
             error("Failed to store new os build")
             subprocess.run(sudo_prefix + ["rm", "-Rf", str(tmp_dir)])
-            return
+            return False
 
         if (target / "boot").is_dir():
             boot_files = [f for f in (target / "boot").iterdir() if f.is_file()]
@@ -569,3 +577,4 @@ def run_os_build_script(
                 fatal("Failed to copy authorized_keys")
 
     out("OS build completed")
+    return True

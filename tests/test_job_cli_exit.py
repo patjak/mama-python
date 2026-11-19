@@ -144,6 +144,21 @@ class TestJobCliExitCodes(unittest.TestCase):
             mock_run.assert_called_once()
             mock_exit.assert_called_once_with(1)
 
+    @patch("mama.main.builder.build_os", return_value=False)
+    @patch("mama.main.setup_cli_parser")
+    @patch("mama.main.MachineRepository.load", return_value=True)
+    def test_main_build_os_failure_exits_1(self, mock_db, mock_parser_setup, mock_build):
+        parser = MagicMock()
+        parser.parse_args.return_value = MagicMock(
+            command="build-os", arch="x86_64", os="rocm-devel", builder="jobs", packages=""
+        )
+        mock_parser_setup.return_value = parser
+
+        with patch("sys.exit") as mock_exit:
+            main()
+            mock_build.assert_called_once()
+            mock_exit.assert_called_once_with(1)
+
 
 if __name__ == "__main__":
     unittest.main()

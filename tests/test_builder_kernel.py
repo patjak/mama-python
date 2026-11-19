@@ -11,8 +11,10 @@ from mama.builder import (
     check_kernel_build_dependencies,
     compile_and_install_kernel,
     deploy_kernel_to_rootfs,
+    run_os_build_script,
     sanitize_kernel_config,
 )
+from mama.machine import Machine
 
 
 class TestBuilderKernel(unittest.TestCase):
@@ -727,6 +729,42 @@ class TestBuilderKernel(unittest.TestCase):
 
         mock_deploy.assert_called_once()
         mock_mach.set.assert_not_called()
+
+    @patch("mama.builder.subprocess.run")
+    @patch("mama.machine.Machine.get_by_name")
+    @patch("mama.os_mgr.Arch.is_buildable", return_value=True)
+    @patch("mama.os_mgr.Os.is_buildable", return_value=True)
+    def test_build_os_reports_delegated_build_result(
+        self, mock_os_ok, mock_arch_ok, mock_mach, mock_run
+    ):
+        mock_builder = MagicMock(spec=Machine)
+        mock_builder.only_vm = False
+        mock_builder.name = "worker1"
+        mock_mach.return_value = mock_builder
+
+        mock_run.return_value = MagicMock(returncode=0)
+        self.assertTrue(build_os(arch="x86_64", os_name="leap-16.0", builder="worker1"))
+
+        mock_run.return_value = MagicMock(returncode=1)
+        self.assertFalse(build_os(arch="x86_64", os_name="leap-16.0", builder="worker1"))
+
+    @patch("mama.builder.Util.is_root", return_value=True)
+    @patch("mama.builder.Os.lock")
+    @patch("mama.builder.check_required_packagemanager")
+    @patch("mama.builder.subprocess.run")
+    def test_run_os_build_script_fails_and_keeps_old_os_when_kiwi_fails(
+        self, mock_run, mock_pkgmgr, mock_lock, mock_is_root
+    ):
+        (self.root_dir / "os-descriptions" / "x86_64" / "leap-16.0").mkdir(parents=True)
+        mock_run.return_value = MagicMock(returncode=1)
+
+        with patch("mama.builder.config.MAMA_PATH", str(self.root_dir)):
+            self.assertFalse(run_os_build_script("x86_64", "leap-16.0"))
+
+        commands = [c[0][0] for c in mock_run.call_args_list]
+        self.assertTrue(any("kiwi-ng" in cmd for cmd in commands))
+        target = str(self.root_dir / "os" / "x86_64" / "leap-16.0")
+        self.assertFalse(any(target in cmd for cmd in commands))
 
 
 if __name__ == "__main__":
