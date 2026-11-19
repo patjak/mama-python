@@ -156,6 +156,14 @@ class TestCliParser(unittest.TestCase):
         self.assertEqual(args_ref.kernel_branch, "my-feature-branch")
         self.assertFalse(args_ref.clean)
 
+    def test_parse_optional_packages(self):
+        args = self.parser.parse_args(["build-os", "x86_64", "tw", "jobs", "--optional-packages", "llamacpp torch"])
+        self.assertEqual(args.optional_packages, "llamacpp torch")
+        args = self.parser.parse_args(["run-os-build-script", "x86_64", "tw", "--optional-packages", "llamacpp"])
+        self.assertEqual(args.optional_packages, "llamacpp")
+        args = self.parser.parse_args(["build-os", "x86_64", "tw"])
+        self.assertEqual(args.optional_packages, "")
+
     def test_parse_run_os_build_script_with_kernel_options(self):
         args = self.parser.parse_args([
             "run-os-build-script", "x86_64", "leap-16.0",

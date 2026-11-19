@@ -7,6 +7,7 @@ import pathlib
 import shutil
 import socket
 import subprocess
+import tempfile
 import time
 from typing import Optional, Union
 import xml.etree.ElementTree as ET
@@ -63,16 +64,24 @@ def build_os(
     kernel_branch: Optional[str] = None,
     kernel_config: Optional[str] = None,
     clean: bool = False,
+    optional_packages: str = "",
 ) -> bool:
     """
     Build a deployable OS locally or delegate to a designated worker/builder
-    machine. Returns True if the OS was built.
+    machine. Optional packages are only installed if a repository of the OS
+    provides them. Returns True if the OS was built.
     """
     if not Arch.is_buildable(arch):
         fatal(f"Invalid architecture: {arch}")
 
     if not Os.is_buildable(arch, os_name):
         fatal(f"Invalid os: {arch}/{os_name}")
+
+    # Checked here so builds delegated to a builder machine get the result
+    merged = add_optional_packages(arch, os_name, packages, optional_packages)
+    if merged is None:
+        return False
+    packages = merged
 
     if kernel_repo:
         # Custom kernel repository must be built locally on the MAMA server
@@ -140,24 +149,31 @@ def get_kiwi_proxy_args() -> list[str]:
     ]
 
 
-def check_required_packagemanager(desc: pathlib.Path) -> None:
-    """Verify that the host has the required package manager installed before spawning Kiwi."""
-    xml_file = None
+def find_description_file(desc: pathlib.Path) -> Optional[pathlib.Path]:
+    """Return the kiwi XML file of an OS description, if it has one."""
     for cand in ("appliance.kiwi", "config.xml"):
         p = desc / cand
         if p.exists():
-            xml_file = p
-            break
+            return p
+    return None
 
+
+def get_packagemanager(xml_file: pathlib.Path) -> str:
+    """Return the package manager a kiwi description uses (zypper if not set)."""
+    pm_el = ET.parse(xml_file).getroot().find(".//packagemanager")
+    if pm_el is not None and pm_el.text:
+        return pm_el.text.strip().lower()
+    return "zypper"
+
+
+def check_required_packagemanager(desc: pathlib.Path) -> None:
+    """Verify that the host has the required package manager installed before spawning Kiwi."""
+    xml_file = find_description_file(desc)
     if not xml_file:
         return
 
-    pm_name = "zypper"
     try:
-        tree = ET.parse(xml_file)
-        pm_el = tree.getroot().find(".//packagemanager")
-        if pm_el is not None and pm_el.text:
-            pm_name = pm_el.text.strip().lower()
+        pm_name = get_packagemanager(xml_file)
     except Exception:
         return
 
@@ -179,6 +195,117 @@ def check_required_packagemanager(desc: pathlib.Path) -> None:
             f"Install it on the host with: sudo zypper install {pkg_suggestion}"
         )
 
+
+
+# Repository metadata cache shared with kiwi, which bind mounts /var/cache/kiwi
+# into the image root while building. Using it for the optional package check
+# means the metadata kiwi needs is usually already fresh.
+KIWI_ZYPPER_CACHE = pathlib.Path("/var/cache/kiwi/zypper")
+# zypper's exit code when a search finds nothing
+ZYPPER_EXIT_INF_CAP_NOT_FOUND = 104
+
+
+def get_description_repositories(xml_file: pathlib.Path) -> list[tuple[str, str]]:
+    """
+    Return (alias, url) for each repository of a kiwi description, with
+    kiwi's own URI schemes such as obs:// translated the way kiwi does it.
+    """
+    from kiwi.system.uri import Uri
+
+    repos = []
+    for repo in ET.parse(xml_file).getroot().iter("repository"):
+        source = repo.find("source")
+        if source is None or not source.get("path"):
+            continue
+        url = Uri(source.get("path"), repo.get("type", "rpm-md")).translate(check_build_environment=False)
+        if url.startswith("/"):
+            url = f"dir://{url}"
+        alias = repo.get("alias") or f"mama-{hashlib.sha1(url.encode()).hexdigest()[:8]}"
+        repos.append((alias, url))
+    return repos
+
+
+def find_optional_packages(arch: str, os_name: str, packages: list[str]) -> Optional[list[str]]:
+    """
+    Return the packages that a repository of the OS description provides,
+    by package name or capability like kiwi resolves them. Returns None if
+    the repositories could not be checked.
+    """
+    desc = pathlib.Path(config.MAMA_PATH) / "os-descriptions" / arch / os_name
+    xml_file = find_description_file(desc)
+    if not xml_file:
+        error(f"No kiwi description found in {desc}")
+        return None
+
+    try:
+        pm_name = get_packagemanager(xml_file)
+        repos = get_description_repositories(xml_file)
+    except Exception as e:
+        error(f"Failed to read the repositories of {arch}/{os_name}: {e}")
+        return None
+
+    if pm_name != "zypper":
+        error(f"Optional packages are only supported for zypper based OSes, {arch}/{os_name} uses {pm_name}")
+        return None
+
+    sudo_prefix = [] if Util.is_root() else ["sudo"]
+    root = pathlib.Path(tempfile.mkdtemp(prefix=f"mama-optional-{arch}-{os_name}-"))
+    try:
+        # Search the packages of the OS's architecture, not the host's
+        zypp_conf = root / "zypp.conf"
+        zypp_conf.write_text(f"[main]\narch = {arch}\n")
+        zypper = sudo_prefix + [
+            "zypper", "--non-interactive", "--gpg-auto-import-keys",
+            "--root", str(root),
+            "--config", str(zypp_conf),
+            "--reposd-dir", str(root / "repos.d"),
+            "--cache-dir", str(KIWI_ZYPPER_CACHE),
+            "--raw-cache-dir", str(KIWI_ZYPPER_CACHE / "raw"),
+            "--solv-cache-dir", str(KIWI_ZYPPER_CACHE / "solv"),
+        ]
+
+        for alias, url in repos:
+            res = subprocess.run(zypper + ["addrepo", "--no-check", "--no-gpgcheck", url, alias], capture_output=True, text=True)
+            if res.returncode != 0:
+                error(f"Failed to add repository {alias} ({url}): {res.stderr.strip()}")
+                return None
+
+        out(f"Refreshing repositories of {arch}/{os_name} to check optional packages")
+        res = subprocess.run(zypper + ["refresh"], capture_output=True, text=True)
+        if res.returncode != 0:
+            error(f"Failed to refresh repositories of {arch}/{os_name}: {res.stderr.strip()}")
+            return None
+
+        found = []
+        for pkg in packages:
+            res = subprocess.run(
+                zypper + ["--no-refresh", "--disable-system-resolvables", "search", "--provides", "--match-exact", "-t", "package", pkg],
+                capture_output=True,
+                text=True,
+            )
+            if res.returncode == 0:
+                found.append(pkg)
+            elif res.returncode == ZYPPER_EXIT_INF_CAP_NOT_FOUND:
+                out(f"Skipping optional package {pkg}: not found in any repository of {arch}/{os_name}")
+            else:
+                error(f"Failed to search for optional package {pkg}: {res.stderr.strip()}")
+                return None
+        return found
+    finally:
+        subprocess.run(sudo_prefix + ["rm", "-Rf", str(root)])
+
+
+def add_optional_packages(arch: str, os_name: str, packages: str, optional_packages: str) -> Optional[str]:
+    """
+    Return packages extended with the optional packages that are available
+    for the OS, or None if that could not be checked.
+    """
+    if not optional_packages.split():
+        return packages
+    found = find_optional_packages(arch, os_name, optional_packages.split())
+    if found is None:
+        return None
+    return " ".join(packages.split() + found)
 
 KERNEL_ARCH_MAP = {
     "x86_64": "x86_64",
@@ -459,12 +586,14 @@ def run_os_build_script(
     kernel_branch: Optional[str] = None,
     kernel_config: Optional[str] = None,
     clean: bool = False,
+    optional_packages: str = "",
 ) -> bool:
     """
     Execute local Kiwi-ng build, mount proc/sys, chroot dracut initramfs
-    generation, and install authorized_keys. Returns True if the OS was built.
+    generation, and install authorized_keys. Optional packages are only
+    installed if a repository of the OS provides them. Returns True if the
+    OS was built.
     """
-    packages_list = [f"--add-package={p}" for p in packages.split()]
 
     desc_path = os.path.join(config.MAMA_PATH, "os-descriptions", "")
     archs = Util.get_directory_contents(desc_path, 1)
@@ -475,6 +604,11 @@ def run_os_build_script(
 
     if f"{arch}/{os_name}" not in oses:
         fatal(f"Invalid os: {arch}/{os_name}")
+
+    merged = add_optional_packages(arch, os_name, packages, optional_packages)
+    if merged is None:
+        return False
+    packages_list = [f"--add-package={p}" for p in merged.split()]
 
     target = pathlib.Path(config.MAMA_PATH) / "os" / arch / os_name
     desc = pathlib.Path(config.MAMA_PATH) / "os-descriptions" / arch / os_name

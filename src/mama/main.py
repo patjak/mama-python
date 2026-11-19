@@ -130,6 +130,7 @@ def main() -> None:
             kernel_branch=getattr(args, "kernel_branch", None),
             kernel_config=getattr(args, "kernel_config", None),
             clean=getattr(args, "clean", False),
+            optional_packages=getattr(args, "optional_packages", ""),
         ):
             sys.exit(1)
 
@@ -142,6 +143,7 @@ def main() -> None:
             kernel_branch=getattr(args, "kernel_branch", None),
             kernel_config=getattr(args, "kernel_config", None),
             clean=getattr(args, "clean", False),
+            optional_packages=getattr(args, "optional_packages", ""),
         ):
             sys.exit(1)
 
