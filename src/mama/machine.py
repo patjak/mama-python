@@ -1042,12 +1042,18 @@ class Machine:
             if ret:
                 self.set_state("online")
                 elapsed = int(time.time() - t_start)
-                MachineRepository.record_start_time(self.name, self.os, "bm", elapsed, start_time=int(t_start))
-                new_timeout = MachineRepository.get_calculated_start_timeout(self.name, self.os, "bm")
-                self.set("start-timeout", new_timeout)
-                self.debug(
-                    f"Bare-metal boot finished in {elapsed}s. Updated start timeout for {self.os} to {new_timeout}s."
-                )
+                if curr_state == "offline":
+                    MachineRepository.record_start_time(self.name, self.os, "bm", elapsed, start_time=int(t_start))
+                    new_timeout = MachineRepository.get_calculated_start_timeout(
+                        self.name, self.os, "bm", default_timeout=self.start_timeout
+                    )
+                    self.set("start-timeout", new_timeout)
+                    self.debug(
+                        f"Bare-metal boot finished in {elapsed}s. Updated start timeout for {self.os} to {new_timeout}s."
+                    )
+                else:
+                    # We did not power it on, so this was not a full boot
+                    self.debug(f"Machine was already {curr_state}, online after {elapsed}s; not recording start time.")
             else:
                 self.set_state("failed")
                 self.stop()

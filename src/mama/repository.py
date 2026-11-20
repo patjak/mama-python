@@ -474,25 +474,29 @@ class MachineRepository:
     def get_calculated_start_timeout(
         cls, machine_name: str, os_name: str, boot_type: str, default_timeout: int = 240
     ) -> int:
-        """Calculate start timeout based on rolling average multiplied by 1.5x."""
+        """Calculate start timeout based on rolling average multiplied by 1.5x.
+
+        Samples shorter than half the median are ignored; they come from starting a
+        machine that was already (partly) booted and would shrink the timeout.
+        """
         clean_os = os_name.strip() if os_name else "default"
         with cls._get_connection() as conn:
-            row = conn.execute(
+            rows = conn.execute(
                 """
-                SELECT AVG(start_duration) as avg_duration, COUNT(start_duration) as sample_count
-                FROM (
-                    SELECT start_duration FROM boot_history
-                    WHERE machine_name = ? AND os = ? AND boot_type = ? AND start_duration IS NOT NULL
-                    ORDER BY timestamp DESC LIMIT 10
-                );
+                SELECT start_duration FROM boot_history
+                WHERE machine_name = ? AND os = ? AND boot_type = ? AND start_duration IS NOT NULL
+                ORDER BY timestamp DESC LIMIT 10;
                 """,
                 (machine_name, clean_os, boot_type),
-            ).fetchone()
+            ).fetchall()
 
-            if row and row["sample_count"] is not None and row["sample_count"] >= 3:
-                avg_duration = float(row["avg_duration"])
-                calculated = int(avg_duration * 1.5)
-                return max(60, calculated)
+        durations = sorted(int(r["start_duration"]) for r in rows)
+        if len(durations) >= 3:
+            median = durations[len(durations) // 2]
+            kept = [d for d in durations if d >= median / 2]
+            avg_duration = sum(kept) / len(kept)
+            calculated = int(avg_duration * 1.5)
+            return max(60, calculated)
 
         return default_timeout
 

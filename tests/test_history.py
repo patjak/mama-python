@@ -72,6 +72,16 @@ class TestHistory(unittest.TestCase):
         records_m1_os_b = MachineRepository.get_boot_history("m1", os_name="x86_64/os-b")
         self.assertEqual(len(records_m1_os_b), 2)
 
+    def test_calculated_timeout_ignores_short_starts(self):
+        now = int(time.time())
+        # Normal boots of ~100s plus two starts of an already running machine
+        for i, duration in enumerate([100, 5, 110, 90, 3, 100]):
+            MachineRepository.record_start_time("m1", "x86_64/os-a", "bm", duration, start_time=now - (i * 100))
+
+        # Average of the normal boots is 100s -> 150s; the short ones are ignored
+        timeout = MachineRepository.get_calculated_start_timeout("m1", "x86_64/os-a", "bm", default_timeout=240)
+        self.assertEqual(timeout, 150)
+
     def test_clear_all_os_for_machine(self):
         self._seed_history()
 

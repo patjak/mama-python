@@ -341,7 +341,9 @@ def start_vm(mach: Machine) -> bool:
         mach.set_state("online")
         elapsed = int(time.time() - t_start)
         MachineRepository.record_start_time(mach.name, mach.os, "vm", elapsed, start_time=int(t_start))
-        new_timeout = MachineRepository.get_calculated_start_timeout(mach.name, mach.os, "vm")
+        new_timeout = MachineRepository.get_calculated_start_timeout(
+            mach.name, mach.os, "vm", default_timeout=mach.start_timeout
+        )
         mach.set("start-timeout", new_timeout)
         mach.debug(f"VM boot finished in {elapsed}s. Updated start timeout for {mach.os} to {new_timeout}s.")
     else:
