@@ -230,7 +230,11 @@ class Util:
     @staticmethod
     def format_disk_usage(path: Union[str, pathlib.Path]) -> str:
         """Human-readable disk usage of a directory, '>=' prefixed when partially unreadable."""
-        usage = Util.get_disk_usage(path)
+        return Util.format_usage(Util.get_disk_usage(path))
+
+    @staticmethod
+    def format_usage(usage: Optional[Tuple[int, bool]]) -> str:
+        """Format a get_disk_usage() result, '>=' prefixed when incomplete."""
         if usage is None:
             return "-"
         num_bytes, complete = usage

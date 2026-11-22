@@ -196,10 +196,13 @@ class Machine:
     def get_dir(self) -> pathlib.Path:
         return pathlib.Path(config.MAMA_PATH) / "machines" / self.name
 
-    def get_disk_usage_str(self, os_name: str = "") -> str:
-        """Disk usage of the machine directory, or of one installed OS (e.g. 'x86_64/leap')."""
+    def get_disk_usage(self, os_name: str = "") -> Optional[Tuple[int, bool]]:
+        """(bytes, complete) for the machine directory, or for one installed OS (e.g. 'x86_64/leap')."""
         path = self.get_dir() / os_name if os_name else self.get_dir()
-        return Util.format_disk_usage(path)
+        return Util.get_disk_usage(path)
+
+    def get_disk_usage_str(self, os_name: str = "") -> str:
+        return Util.format_usage(self.get_disk_usage(os_name))
 
     def get_vmlog_path(self) -> pathlib.Path:
         return vm_mgr.get_vmlog_path(self.name)

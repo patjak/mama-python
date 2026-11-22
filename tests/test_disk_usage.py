@@ -48,7 +48,7 @@ class TestDiskUsage(unittest.TestCase):
         mach = Machine(name="box", mac="00:11:22:33:44:55")
         with patch("mama.cli_commands.Machine.get_all", return_value=[mach]), \
                 patch("mama.cli_commands.JobQueue.get_queue_counts", return_value={}), \
-                patch.object(Machine, "get_disk_usage_str", return_value="1.0G") as mock_size:
+                patch.object(Machine, "get_disk_usage", return_value=(1024 ** 3, True)) as mock_size:
             table = generate_machines_table(fast=True, verbose=True, show_size=True)
             self.assertIn("Size", [c.header for c in table.columns])
             mock_size.assert_called_once()
@@ -62,12 +62,23 @@ class TestDiskUsage(unittest.TestCase):
         progress = []
         with patch("mama.cli_commands.Machine.get_all", return_value=machs), \
                 patch("mama.cli_commands.JobQueue.get_queue_counts", return_value={}), \
-                patch.object(Machine, "get_disk_usage_str", return_value="1.0G"):
+                patch.object(Machine, "get_disk_usage", return_value=(1024 ** 3, True)):
             table = generate_machines_table(
                 fast=True, verbose=True, show_size=True, on_progress=lambda d, t: progress.append((d, t))
             )
         self.assertEqual(progress, [(1, 3), (2, 3), (3, 3)])
-        self.assertEqual(table.row_count, 3)
+        self.assertEqual(table.row_count, 4)
+        self.assertEqual(table.columns[1]._cells[-1], "[bold]Total[/bold]")
+        self.assertEqual(table.columns[-1]._cells[-1], "[bold]3.0G[/bold]")
+
+    def test_list_total_marks_incomplete(self):
+        machs = [Machine(name=f"box{i}", mac=f"00:11:22:33:44:5{i}") for i in range(3)]
+        usages = {"box0": (1024 ** 3, True), "box1": (1024 ** 3, False), "box2": None}
+        with patch("mama.cli_commands.Machine.get_all", return_value=machs), \
+                patch("mama.cli_commands.JobQueue.get_queue_counts", return_value={}), \
+                patch.object(Machine, "get_disk_usage", autospec=True, side_effect=lambda m: usages[m.name]):
+            table = generate_machines_table(fast=True, verbose=True, show_size=True)
+        self.assertEqual(table.columns[-1]._cells[-1], "[bold]>=2.0G[/bold]")
 
     def test_info_verbose_flag(self):
         parser = setup_cli_parser()

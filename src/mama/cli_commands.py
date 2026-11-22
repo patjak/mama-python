@@ -226,7 +226,8 @@ def generate_machines_table(
     def fetch_mach_info(mach: Machine) -> dict:
         q_count = queue_counts.get(mach.name, 0)
         queue_str = f"[bold yellow]{q_count}[/bold yellow]" if q_count > 0 else "[dim]0[/dim]"
-        size_str = mach.get_disk_usage_str() if show_size else ""
+        usage = mach.get_disk_usage() if show_size else None
+        size_str = Util.format_usage(usage) if show_size else ""
 
         if fast:
             ip = mach.ip or "-"
@@ -256,6 +257,7 @@ def generate_machines_table(
                 "queue_str": queue_str,
                 "job_str": job_str,
                 "size_str": size_str,
+            "usage": usage,
             }
 
         ip = mach.get_ip() or "-"
@@ -285,6 +287,7 @@ def generate_machines_table(
             "queue_str": queue_str,
             "job_str": job_str,
             "size_str": size_str,
+            "usage": usage,
         }
 
     if fast and not show_size:
@@ -314,6 +317,13 @@ def generate_machines_table(
         if show_size:
             row.append(data["size_str"])
         table.add_row(*row)
+
+    if show_size and results:
+        usages = [d["usage"] for d in results if d["usage"] is not None]
+        complete = all(c for _, c in usages)
+        total_str = Util.format_usage((sum(b for b, _ in usages), complete))
+        table.add_section()
+        table.add_row("", "[bold]Total[/bold]", *[""] * (len(table.columns) - 3), f"[bold]{total_str}[/bold]")
 
     return table
 
