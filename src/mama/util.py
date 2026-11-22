@@ -5,8 +5,9 @@ import ipaddress
 import os
 import pathlib
 import re
+import subprocess
 import sys
-from typing import Any, Iterable, List, Optional, Set, Union
+from typing import Any, Iterable, List, Optional, Set, Tuple, Union
 
 
 class Util:
@@ -196,3 +197,41 @@ class Util:
 
         _scan(p_base, 1)
         return sorted(results)
+
+    @staticmethod
+    def get_disk_usage(path: Union[str, pathlib.Path]) -> Optional[Tuple[int, bool]]:
+        """
+        Return (bytes used on disk, complete) for a directory tree using 'du'.
+        'complete' is False when some entries could not be read (e.g. root-only files).
+        """
+        if not pathlib.Path(path).is_dir():
+            return None
+        try:
+            res = subprocess.run(
+                ["du", "-s", "-x", "-B1", str(path)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+            return int(res.stdout.split()[0]), res.returncode == 0
+        except (OSError, ValueError, IndexError):
+            return None
+
+    @staticmethod
+    def format_size(num_bytes: int) -> str:
+        """Format a byte count with binary units (e.g. 512B, 1.5G)."""
+        size = float(num_bytes)
+        for unit in ("B", "K", "M", "G", "T"):
+            if size < 1024 or unit == "T":
+                return f"{int(size)}{unit}" if unit == "B" else f"{size:.1f}{unit}"
+            size /= 1024
+        return f"{num_bytes}B"
+
+    @staticmethod
+    def format_disk_usage(path: Union[str, pathlib.Path]) -> str:
+        """Human-readable disk usage of a directory, '>=' prefixed when partially unreadable."""
+        usage = Util.get_disk_usage(path)
+        if usage is None:
+            return "-"
+        num_bytes, complete = usage
+        return Util.format_size(num_bytes) if complete else f">={Util.format_size(num_bytes)}"

@@ -193,6 +193,14 @@ class Machine:
         cmd = cmd.replace("$MAMA_HOST", getattr(config, "MAMA_HOST", ""))
         return cmd
 
+    def get_dir(self) -> pathlib.Path:
+        return pathlib.Path(config.MAMA_PATH) / "machines" / self.name
+
+    def get_disk_usage_str(self, os_name: str = "") -> str:
+        """Disk usage of the machine directory, or of one installed OS (e.g. 'x86_64/leap')."""
+        path = self.get_dir() / os_name if os_name else self.get_dir()
+        return Util.format_disk_usage(path)
+
     def get_vmlog_path(self) -> pathlib.Path:
         return vm_mgr.get_vmlog_path(self.name)
 
@@ -625,7 +633,7 @@ class Machine:
             return True
         return False
 
-    def print_info(self) -> None:
+    def print_info(self, verbose: bool = False) -> None:
         Log.pause()
 
         console = Console()
@@ -698,6 +706,18 @@ class Machine:
                 table.add_row("Queued jobs", f"[bold yellow]{len(queued)} waiting[/bold yellow]")
         except Exception:
             pass
+
+        if verbose:
+            from concurrent.futures import ThreadPoolExecutor
+
+            installed = self.get_installed_oses()
+            with ThreadPoolExecutor(max_workers=max(1, min(8, len(installed) + 1))) as executor:
+                total_future = executor.submit(self.get_disk_usage_str)
+                os_sizes = list(executor.map(self.get_disk_usage_str, installed))
+                table.add_row("Disk usage", total_future.result())
+            for os_name, size in zip(installed, os_sizes):
+                active = " [dim](active)[/dim]" if os_name == self.os else ""
+                table.add_row(f"  {os_name}", f"{size}{active}")
 
         console.print(table)
         Log.resume()

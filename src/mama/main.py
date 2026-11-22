@@ -197,7 +197,7 @@ def main() -> None:
         cli_commands.cmd_delete(arg=args.machine)
 
     elif args.command == "info":
-        cli_commands.cmd_info(arg=args.machine)
+        cli_commands.cmd_info(arg=args.machine, verbose=getattr(args, "verbose", False))
 
     elif args.command == "start":
         cli_commands.cmd_start(arg=args.machine)

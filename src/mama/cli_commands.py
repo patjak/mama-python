@@ -177,7 +177,7 @@ def cmd_list(
         except Exception as e:
             debug(f"Failed to sync DHCP leases: {e}")
 
-    table = generate_machines_table(fast=fast, verbose=verbose, title="Configured Machines")
+    table = generate_machines_table(fast=fast, verbose=verbose, title="Configured Machines", show_size=verbose)
     console = Console()
     console.print(table)
 
@@ -186,6 +186,7 @@ def generate_machines_table(
     fast: bool = False,
     verbose: bool = False,
     title: str = "Configured Machines",
+    show_size: bool = False,
 ) -> Table:
     """Construct a Rich Table displaying current machine statuses, power, and active jobs."""
     table = Table(
@@ -206,6 +207,8 @@ def generate_machines_table(
     table.add_column("VM", justify="center")
     table.add_column("Queue", justify="right")
     table.add_column("Job", style="italic")
+    if show_size:
+        table.add_column("Size", justify="right", style="cyan")
 
     machs = Machine.get_all()
     queue_counts = JobQueue.get_queue_counts()
@@ -213,6 +216,7 @@ def generate_machines_table(
     def fetch_mach_info(mach: Machine) -> dict:
         q_count = queue_counts.get(mach.name, 0)
         queue_str = f"[bold yellow]{q_count}[/bold yellow]" if q_count > 0 else "[dim]0[/dim]"
+        size_str = mach.get_disk_usage_str() if show_size else ""
 
         if fast:
             ip = mach.ip or "-"
@@ -241,6 +245,7 @@ def generate_machines_table(
                 "vm_str": vm_str,
                 "queue_str": queue_str,
                 "job_str": job_str,
+                "size_str": size_str,
             }
 
         ip = mach.get_ip() or "-"
@@ -269,9 +274,10 @@ def generate_machines_table(
             "vm_str": vm_str,
             "queue_str": queue_str,
             "job_str": job_str,
+            "size_str": size_str,
         }
 
-    if fast:
+    if fast and not show_size:
         results = [fetch_mach_info(m) for m in machs]
     else:
         max_workers = min(32, len(machs)) if machs else 1
@@ -291,6 +297,8 @@ def generate_machines_table(
             data["queue_str"],
             data["job_str"],
         ])
+        if show_size:
+            row.append(data["size_str"])
         table.add_row(*row)
 
     return table
@@ -854,11 +862,11 @@ def cmd_delete(arg: Union[str, bool]) -> None:
                 out("Note: Run 'sudo mama dhcp sync' to update dnsmasq configuration and leases.")
 
 
-def cmd_info(arg: Union[str, bool]) -> None:
+def cmd_info(arg: Union[str, bool], verbose: bool = False) -> None:
     mach = select_machine(arg)
     Log.set_file(False)
     if isinstance(mach, Machine):
-        mach.print_info()
+        mach.print_info(verbose=verbose)
 
 
 def cmd_log(

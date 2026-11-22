@@ -137,7 +137,7 @@ def setup_cli_parser() -> argparse.ArgumentParser:
         "-v",
         "--verbose",
         action="store_true",
-        help="Show verbose output including IP and MAC addresses",
+        help="Show verbose output including IP and MAC addresses and machine directory sizes",
     )
 
     p_monitor = subparsers.add_parser(
@@ -299,6 +299,7 @@ def setup_cli_parser() -> argparse.ArgumentParser:
     p_info = subparsers.add_parser("info", parents=[parent_parser], help="Show detailed machine info", formatter_class=HELP_FORMATTER)
     p_info_mach = p_info.add_argument("machine", nargs="?", default=False, help="Target machine")
     p_info_mach.completer = machine_completer
+    p_info.add_argument("-v", "--verbose", action="store_true", help="Also show the disk usage of each installed OS")
 
     p_start = subparsers.add_parser("start", parents=[parent_parser], help="Boot machine", formatter_class=HELP_FORMATTER)
     p_start_mach = p_start.add_argument("machine", nargs="?", default=False, help="Target machine")
