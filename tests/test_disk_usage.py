@@ -57,6 +57,18 @@ class TestDiskUsage(unittest.TestCase):
             self.assertNotIn("Size", [c.header for c in table.columns])
             mock_size.assert_called_once()
 
+    def test_list_reports_progress(self):
+        machs = [Machine(name=f"box{i}", mac=f"00:11:22:33:44:5{i}") for i in range(3)]
+        progress = []
+        with patch("mama.cli_commands.Machine.get_all", return_value=machs), \
+                patch("mama.cli_commands.JobQueue.get_queue_counts", return_value={}), \
+                patch.object(Machine, "get_disk_usage_str", return_value="1.0G"):
+            table = generate_machines_table(
+                fast=True, verbose=True, show_size=True, on_progress=lambda d, t: progress.append((d, t))
+            )
+        self.assertEqual(progress, [(1, 3), (2, 3), (3, 3)])
+        self.assertEqual(table.row_count, 3)
+
     def test_info_verbose_flag(self):
         parser = setup_cli_parser()
         self.assertTrue(parser.parse_args(["info", "box", "-v"]).verbose)

@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 import pathlib
 import re
 import subprocess
 import sys
 import time
-from typing import Any, List, Optional, Union
+from typing import Any, Callable, List, Optional, Union
 
 import questionary
 from rich.console import Console
@@ -177,8 +177,17 @@ def cmd_list(
         except Exception as e:
             debug(f"Failed to sync DHCP leases: {e}")
 
-    table = generate_machines_table(fast=fast, verbose=verbose, title="Configured Machines", show_size=verbose)
     console = Console()
+    if verbose:
+        with console.status("[bold cyan]Measuring machine directory sizes...[/bold cyan]") as status:
+            def on_progress(done: int, total: int) -> None:
+                status.update(f"[bold cyan]Measuring machine directory sizes ({done}/{total})...[/bold cyan]")
+
+            table = generate_machines_table(
+                fast=fast, verbose=verbose, title="Configured Machines", show_size=True, on_progress=on_progress
+            )
+    else:
+        table = generate_machines_table(fast=fast, verbose=verbose, title="Configured Machines")
     console.print(table)
 
 
@@ -187,6 +196,7 @@ def generate_machines_table(
     verbose: bool = False,
     title: str = "Configured Machines",
     show_size: bool = False,
+    on_progress: Optional[Callable[[int, int], None]] = None,
 ) -> Table:
     """Construct a Rich Table displaying current machine statuses, power, and active jobs."""
     table = Table(
@@ -282,7 +292,11 @@ def generate_machines_table(
     else:
         max_workers = min(32, len(machs)) if machs else 1
         with ThreadPoolExecutor(max_workers=max_workers) as executor:
-            results = list(executor.map(fetch_mach_info, machs))
+            futures = [executor.submit(fetch_mach_info, m) for m in machs]
+            if on_progress:
+                for done, _ in enumerate(as_completed(futures), start=1):
+                    on_progress(done, len(futures))
+            results = [f.result() for f in futures]
 
     for i, data in enumerate(results, start=1):
         row = [str(i), data["name"]]
