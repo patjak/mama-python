@@ -205,6 +205,9 @@ def main() -> None:
     elif args.command == "start-vm":
         cli_commands.cmd_start_vm(arg=args.machine)
 
+    elif args.command == "vnc":
+        cli_commands.cmd_vnc(arg=args.machine)
+
     elif args.command == "stop":
         cli_commands.cmd_stop(arg=args.machine)
 

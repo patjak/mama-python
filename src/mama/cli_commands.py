@@ -14,6 +14,7 @@ from rich.console import Console
 from rich.table import Table
 
 from . import config
+from . import vm_mgr
 from .bootinfo import bootinfo
 from .builder import build_os, deploy_kernel_to_rootfs, run_os_build_script
 from .cli_parser import format_duration
@@ -891,6 +892,35 @@ def cmd_info(arg: Union[str, bool], verbose: bool = False) -> None:
     Log.set_file(False)
     if isinstance(mach, Machine):
         mach.print_info(verbose=verbose)
+
+
+def cmd_vnc(arg: Union[str, bool]) -> None:
+    """Print how to reach a VM's VNC console, which listens on 127.0.0.1 of the MAMA host."""
+    mach = select_machine(arg)
+    Log.set_file(False)
+    if not isinstance(mach, Machine):
+        return
+    if not getattr(config, "VNC_ENABLED", True):
+        fatal("VNC is disabled (VNC_ENABLED is false in the MAMA config).")
+    if vm_mgr.has_own_vnc(mach):
+        fatal(f"'{mach.name}' configures VNC itself in vm_params: {mach.vm_params}")
+
+    display = vm_mgr.get_vnc_display(mach, assign=True)
+    if display is None:
+        fatal(f"Machine '{mach.name}' not found in the database.")
+    port = vm_mgr.vnc_port(display)
+    ssh_target = f"{Util.get_user()}@{config.MAMA_HOST}"
+
+    print(f"VNC console of '{mach.name}': display :{display} (127.0.0.1:{port} on the MAMA host)")
+    if mach.get_vm_pid() is None:
+        print(f"The VM is not running; the console is available once it is started (mama start-vm {mach.name}).")
+    print()
+    print("From another machine, with TigerVNC:")
+    print(f"  vncviewer -via {ssh_target} localhost::{port}")
+    print()
+    print("Or with any VNC client through an SSH tunnel:")
+    print(f"  ssh -N -L {port}:localhost:{port} {ssh_target}")
+    print(f"  then connect the client to localhost:{port}")
 
 
 def cmd_log(

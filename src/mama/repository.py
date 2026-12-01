@@ -5,7 +5,7 @@ import datetime
 import pathlib
 import sqlite3
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from . import config
 
@@ -83,6 +83,8 @@ class MachineRepository:
                 conn.execute("ALTER TABLE machines ADD COLUMN stop_timeout INTEGER DEFAULT 30;")
             if "started_at" not in mach_cols:
                 conn.execute("ALTER TABLE machines ADD COLUMN started_at INTEGER DEFAULT NULL;")
+            if "vnc_display" not in mach_cols:
+                conn.execute("ALTER TABLE machines ADD COLUMN vnc_display INTEGER DEFAULT NULL;")
 
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS boot_history (
@@ -364,6 +366,42 @@ class MachineRepository:
             conn.execute("DELETE FROM machines WHERE name = ?", (name,))
             conn.execute("DELETE FROM firewall_assignments WHERE machine_name = ?", (name,))
             conn.commit()
+
+    @classmethod
+    def get_vnc_display(cls, name: str) -> Optional[int]:
+        """Return the VNC display number assigned to a machine, if any."""
+        with cls._get_connection() as conn:
+            row = conn.execute("SELECT vnc_display FROM machines WHERE name = ?", (name,)).fetchone()
+        return int(row["vnc_display"]) if row and row["vnc_display"] is not None else None
+
+    @classmethod
+    def assign_vnc_display(
+        cls, name: str, base: int, is_usable: Optional[Callable[[int], bool]] = None
+    ) -> Optional[int]:
+        """
+        Return the machine's VNC display number, assigning the lowest free one >= base
+        on first use. The number is kept, so a machine always gets the same display.
+        """
+        with cls._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            row = conn.execute("SELECT vnc_display FROM machines WHERE name = ?", (name,)).fetchone()
+            if not row:
+                conn.rollback()
+                return None
+            if row["vnc_display"] is not None:
+                conn.rollback()
+                return int(row["vnc_display"])
+
+            used = {
+                int(r["vnc_display"])
+                for r in conn.execute("SELECT vnc_display FROM machines WHERE vnc_display IS NOT NULL").fetchall()
+            }
+            display = base
+            while display in used or (is_usable is not None and not is_usable(display)):
+                display += 1
+            conn.execute("UPDATE machines SET vnc_display = ? WHERE name = ?", (display, name))
+            conn.commit()
+            return display
 
     @classmethod
     def rename_machine(cls, old_name: str, new_name: str) -> None:

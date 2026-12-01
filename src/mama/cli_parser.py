@@ -309,6 +309,12 @@ def setup_cli_parser() -> argparse.ArgumentParser:
     p_vm_mach = p_vm.add_argument("machine", nargs="?", default=False, help="Target machine")
     p_vm_mach.completer = machine_completer
 
+    p_vnc = subparsers.add_parser(
+        "vnc", parents=[parent_parser], help="Show how to connect to a VM's VNC console", formatter_class=HELP_FORMATTER
+    )
+    p_vnc_mach = p_vnc.add_argument("machine", nargs="?", default=False, help="Target machine")
+    p_vnc_mach.completer = machine_completer
+
     p_stop = subparsers.add_parser("stop", parents=[parent_parser], help="Stop machine", formatter_class=HELP_FORMATTER)
     p_stop_mach = p_stop.add_argument("machine", nargs="?", default=False, help="Target machine")
     p_stop_mach.completer = machine_completer

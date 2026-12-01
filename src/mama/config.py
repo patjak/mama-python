@@ -55,6 +55,8 @@ DEBUG_PID: bool = False
 VM_DEFAULT_RAM_MB: Union[int, str] = "auto"
 VM_HOST_RAM_RESERVE_MB: int = 4096
 VM_DEFAULT_CPUS: Optional[int] = None
+VNC_ENABLED: bool = True  # Give every VM a VNC console on 127.0.0.1 of the MAMA host
+VNC_BASE_DISPLAY: int = 10  # First VNC display number handed out (port 5900 + display)
 
 # Machine Management Delays and Timeouts (in seconds, unless noted)
 START_TIMEOUT_DEFAULT: int = 4 * 60  # Default timeout to wait for machine boot
@@ -80,6 +82,7 @@ def load_config(conf_path: Optional[str] = None) -> None:
     global FIREWALL_ENABLED, FIREWALL_LAN_NETWORK, FIREWALL_ADMIN_IPS
     global BOOT_MENU_ENABLED, BOOT_MENU_TIMEOUT, BOOT_MENU_SINGLE_OS
     global DEBUG, DEBUG_LOCK, DEBUG_PID, VM_DEFAULT_RAM_MB, VM_HOST_RAM_RESERVE_MB, VM_DEFAULT_CPUS
+    global VNC_ENABLED, VNC_BASE_DISPLAY
     global START_TIMEOUT_DEFAULT, STOP_TIMEOUT, SSH_CMD_TIMEOUT, POWER_CYCLE_DELAY, RESOURCE_WAIT_TIMEOUT
 
     target_conf = conf_path or os.environ.get("MAMA_CONF") or CONF_FILE
@@ -188,6 +191,9 @@ def load_config(conf_path: Optional[str] = None) -> None:
             VM_DEFAULT_CPUS = int(raw_cpus)
         except (ValueError, TypeError):
             pass
+
+    VNC_ENABLED = get_val("VNC_ENABLED", VNC_ENABLED, bool)
+    VNC_BASE_DISPLAY = get_val("VNC_BASE_DISPLAY", VNC_BASE_DISPLAY, int)
 
     # Timeouts
     START_TIMEOUT_DEFAULT = get_val("START_TIMEOUT_DEFAULT", START_TIMEOUT_DEFAULT, int)

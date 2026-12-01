@@ -5,6 +5,7 @@ import pathlib
 import platform
 import shlex
 import signal
+import socket
 import subprocess
 import time
 from typing import TYPE_CHECKING, Optional
@@ -22,6 +23,35 @@ def get_vmlog_path(machine_name: str) -> pathlib.Path:
     """Return path to this machine's VM serial console log file."""
     log_dir = pathlib.Path(config.MAMA_PATH) / "log"
     return log_dir / f"{machine_name}-vmlog"
+
+
+VNC_BASE_PORT = 5900
+
+
+def vnc_port(display: int) -> int:
+    return VNC_BASE_PORT + display
+
+
+def is_vnc_port_free(display: int) -> bool:
+    """Return True if nothing listens on the display's port on 127.0.0.1."""
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        try:
+            sock.bind(("127.0.0.1", vnc_port(display)))
+            return True
+        except OSError:
+            return False
+
+
+def has_own_vnc(mach: Machine) -> bool:
+    """True when the machine's vm_params already configure VNC themselves."""
+    return "-vnc" in (shlex.split(mach.vm_params) if mach.vm_params else [])
+
+
+def get_vnc_display(mach: Machine, assign: bool = False) -> Optional[int]:
+    """Return the machine's fixed VNC display number, assigning one on first use if requested."""
+    if assign:
+        return MachineRepository.assign_vnc_display(mach.name, config.VNC_BASE_DISPLAY, is_vnc_port_free)
+    return MachineRepository.get_vnc_display(mach.name)
 
 
 def get_vmpid_path(machine_name: str) -> pathlib.Path:
@@ -136,7 +166,9 @@ def get_default_vm_ram_mb() -> int:
     return max(2048, host_ram_mb - reserve_mb)
 
 
-def build_qemu_cmd(mach: Machine, pid_path: pathlib.Path, vmlog_path: pathlib.Path) -> list[str]:
+def build_qemu_cmd(
+    mach: Machine, pid_path: pathlib.Path, vmlog_path: pathlib.Path, vnc_display: Optional[int] = None
+) -> list[str]:
     """Assemble modern QEMU command arguments for virtual machine launch."""
     num_cores = os.cpu_count() or 1
     os_arch = mach.os.split("/")[0] if "/" in mach.os else mach.os
@@ -192,6 +224,21 @@ def build_qemu_cmd(mach: Machine, pid_path: pathlib.Path, vmlog_path: pathlib.Pa
         qemu_cmd.extend(["-M", "pseries"])
     else:
         qemu_cmd.extend(["-cpu", "host"])
+
+    if vnc_display is not None:
+        # Only reachable from the MAMA host itself; remote viewers connect through SSH
+        qemu_cmd.extend(["-vnc", f"127.0.0.1:{vnc_display}"])
+        if os_arch == "aarch64":
+            # The virt machine has no display or input devices by default
+            qemu_cmd.extend([
+                "-device", "virtio-gpu-pci",
+                "-device", "qemu-xhci",
+                "-device", "usb-kbd",
+                "-device", "usb-tablet",
+            ])
+        elif os_arch != "ppc64le":
+            # Absolute pointer so the VNC mouse stays in sync
+            qemu_cmd.extend(["-usb", "-device", "usb-tablet"])
 
     append_params = (
         f"{mach.boot_params} ip=dhcp rd.neednet=1 ifname=lan0:{mach.mac} "
@@ -310,7 +357,17 @@ def start_vm(mach: Machine) -> bool:
 
     mach.out(f"Starting virtual machine with OS {mach.os} and kernel {mach.kernel}")
 
-    qemu_cmd = build_qemu_cmd(mach, pid_path, vmlog_path)
+    vnc_display = None
+    if config.VNC_ENABLED and not has_own_vnc(mach):
+        vnc_display = get_vnc_display(mach, assign=True)
+        if vnc_display is not None and not is_vnc_port_free(vnc_display):
+            mach.error(
+                f"VNC port {vnc_port(vnc_display)} (display :{vnc_display}) is already in use; "
+                "starting without a VNC console."
+            )
+            vnc_display = None
+
+    qemu_cmd = build_qemu_cmd(mach, pid_path, vmlog_path, vnc_display=vnc_display)
     mach.debug(shlex.join(qemu_cmd))
     res = subprocess.run(qemu_cmd)
     if res.returncode != 0:
@@ -318,6 +375,9 @@ def start_vm(mach: Machine) -> bool:
         mach.set_state("failed")
         mach.clear()
         return False
+
+    if vnc_display is not None:
+        mach.out(f"VNC console on display :{vnc_display}, see 'mama vnc {mach.name}' to connect")
 
     time.sleep(3)
 

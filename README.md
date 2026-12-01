@@ -16,6 +16,7 @@ MAMA provides a centralized CLI and background services to manage bare-metal dev
 - **Automated Jobs & Queues:** Built-in job engine supporting automated preparation and execution phases with per-machine FIFO queues and configurable timeouts.
 - **Custom Kernel Integration:** Compile and install custom Linux kernels directly from a local git repository into deployable OS images (`mama build-os <arch> <os> --kernel-repo <path>`) or into an existing machine installation (`mama install-kernel <machine> --kernel-repo <path>`), supporting fast incremental rebuilds (with optional `--clean`), automatic dracut initramfs generation, and managing active boot versions.
 - **Optional Packages:** `mama build-os <arch> <os> --optional-packages "<pkgs>"` installs extra packages only if a repository of the OS provides them, so an image still builds when a package is missing on one OS.
+- **VM Consoles over VNC:** Every VM gets a fixed VNC display on `127.0.0.1` of the MAMA host. `mama vnc <machine>` prints the `vncviewer -via` / SSH tunnel command to open it from another machine. Configure with `VNC_ENABLED` and `VNC_BASE_DISPLAY` (default 10, port 5910).
 - **Multi-User Permissions:** Targeted group-level access via the `mama` system group allows developers to manage machines and view logs without `sudo`.
 
 ---

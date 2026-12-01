@@ -696,6 +696,11 @@ class Machine:
         if vm_pid:
             table.add_row("VM PID", str(vm_pid))
 
+        vnc_display = MachineRepository.get_vnc_display(self.name)
+        if vnc_display is not None and (vm_pid or self.only_vm):
+            port = vm_mgr.vnc_port(vnc_display)
+            table.add_row("VNC", f":{vnc_display} (127.0.0.1:{port}) [dim]mama vnc {self.name}[/dim]")
+
         if self.job:
             table.add_row("Running job", self.job)
             if self.job_pid:
