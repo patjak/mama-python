@@ -407,8 +407,7 @@ def start_vm(mach: Machine) -> bool:
         new_timeout = MachineRepository.get_calculated_start_timeout(
             mach.name, mach.os, "vm", default_timeout=mach.start_timeout
         )
-        mach.set("start-timeout", new_timeout)
-        mach.debug(f"VM boot finished in {elapsed}s. Updated start timeout for {mach.os} to {new_timeout}s.")
+        mach.debug(f"VM boot finished in {elapsed}s. Start timeout for {mach.os} is now {new_timeout}s.")
     else:
         mach.set_state("failed")
         kill_vm(mach.name)

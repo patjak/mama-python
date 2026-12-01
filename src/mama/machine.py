@@ -681,8 +681,15 @@ class Machine:
         if self.powercmd:
             table.add_row("Power command", self.powercmd)
             table.add_row("Power usage", self.get_power())
-        table.add_row("Start timeout", f"{self.start_timeout}s")
-        table.add_row("Stop timeout", f"{self.stop_timeout}s")
+        boot_type = "vm" if self.only_vm else "bm"
+        os_start = MachineRepository.get_calculated_start_timeout(
+            self.name, self.os, boot_type, default_timeout=self.start_timeout
+        )
+        os_stop = MachineRepository.get_calculated_stop_timeout(
+            self.name, self.os, boot_type, default_timeout=self.stop_timeout
+        )
+        table.add_row("Start timeout", f"{os_start}s for {self.os or '-'} [dim](default {self.start_timeout}s)[/dim]")
+        table.add_row("Stop timeout", f"{os_stop}s for {self.os or '-'} [dim](default {self.stop_timeout}s)[/dim]")
         if self.boot_params:
             table.add_row("Boot params", self.boot_params)
         if self.vm_params:
@@ -1075,9 +1082,8 @@ class Machine:
                     new_timeout = MachineRepository.get_calculated_start_timeout(
                         self.name, self.os, "bm", default_timeout=self.start_timeout
                     )
-                    self.set("start-timeout", new_timeout)
                     self.debug(
-                        f"Bare-metal boot finished in {elapsed}s. Updated start timeout for {self.os} to {new_timeout}s."
+                        f"Bare-metal boot finished in {elapsed}s. Start timeout for {self.os} is now {new_timeout}s."
                     )
                 else:
                     # We did not power it on, so this was not a full boot
@@ -1114,10 +1120,11 @@ class Machine:
                 if halted:
                     elapsed = int(time.time() - t_stop_start)
                     MachineRepository.record_stop_time(self.name, self.os, boot_type, elapsed, stop_time=int(time.time()))
-                    new_timeout = MachineRepository.get_calculated_stop_timeout(self.name, self.os, boot_type)
-                    self.set("stop-timeout", new_timeout)
+                    new_timeout = MachineRepository.get_calculated_stop_timeout(
+                        self.name, self.os, boot_type, default_timeout=self.stop_timeout
+                    )
                     self.debug(
-                        f"{boot_type.upper()} stop finished in {elapsed}s. Updated stop timeout for {self.os} to {new_timeout}s."
+                        f"{boot_type.upper()} stop finished in {elapsed}s. Stop timeout for {self.os} is now {new_timeout}s."
                     )
                 else:
                     self.error(f"Graceful shutdown timed out after {effective_timeout}s. Forcing power off.")

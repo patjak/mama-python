@@ -82,6 +82,26 @@ class TestHistory(unittest.TestCase):
         timeout = MachineRepository.get_calculated_start_timeout("m1", "x86_64/os-a", "bm", default_timeout=240)
         self.assertEqual(timeout, 150)
 
+    def test_start_keeps_machine_timeout_as_fallback_for_other_oses(self):
+        now = int(time.time())
+        for i in range(3):
+            MachineRepository.record_start_time("m1", "x86_64/os-a", "bm", 40, start_time=now - 1000 - (i * 100))
+
+        mach = Machine.from_dict(dict(self.m1.to_dict(), os="x86_64/os-a", kernel="6.4.0"))
+        with patch.object(Machine, "lock", return_value=MagicMock()), \
+                patch.object(Machine, "get_state", return_value="offline"), \
+                patch.object(Machine, "set_state"), \
+                patch.object(Machine, "wait_for_resources", return_value=True), \
+                patch.object(Machine, "wait_for_state", return_value=True), \
+                patch("mama.machine.Os.is_runnable", return_value=True), \
+                patch("mama.firewall.FirewallManager.apply_for_machine"):
+            self.assertTrue(mach.start())
+
+        # The learned 60s stays with os-a; the machine default is untouched
+        self.assertEqual(Machine.from_dict(MachineRepository.get_by_name("m1")).start_timeout, 240)
+        self.assertEqual(MachineRepository.get_calculated_start_timeout("m1", "x86_64/os-a", "bm", 240), 60)
+        self.assertEqual(MachineRepository.get_calculated_start_timeout("m1", "NONE/NONE", "bm", 240), 240)
+
     def test_clear_all_os_for_machine(self):
         self._seed_history()
 
