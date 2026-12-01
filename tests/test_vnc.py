@@ -59,9 +59,11 @@ class TestVnc(unittest.TestCase):
         cmd = vm_mgr.build_qemu_cmd(mach, pathlib.Path("/tmp/p"), pathlib.Path("/tmp/l"), vnc_display=12)
         self.assertEqual(cmd[cmd.index("-vnc") + 1], "127.0.0.1:12")
         self.assertIn("usb-tablet", cmd)
+        self.assertIn("systemd.wants=getty@tty1.service", cmd[cmd.index("-append") + 1])
 
         cmd = vm_mgr.build_qemu_cmd(mach, pathlib.Path("/tmp/p"), pathlib.Path("/tmp/l"))
         self.assertNotIn("-vnc", cmd)
+        self.assertNotIn("getty@tty1", cmd[cmd.index("-append") + 1])
 
     def test_qemu_cmd_aarch64_adds_display_devices(self):
         mach = Machine(name="vm0", mac="52:54:00:00:00:00", os="aarch64/test-os", kernel="6.4.0")

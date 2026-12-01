@@ -246,6 +246,9 @@ def build_qemu_cmd(
         f"root=nfs:{config.MAMA_HOST}:/machines/{mach.name}/{mach.os},rw,vers=4,nconnect=16 "
         f"console=ttyS0 console=tty"
     ).strip()
+    if vnc_display is not None:
+        # Images often only enable the serial getty; give the VNC screen (tty1) a login prompt too
+        append_params += " systemd.wants=getty@tty1.service"
 
     qemu_cmd.extend([
         "-kernel", kernel,
