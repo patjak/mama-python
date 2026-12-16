@@ -163,6 +163,16 @@ class TestBmc(unittest.TestCase):
         with self.assertRaises(SystemExit):
             cmd_bmc(["add", "ws", "aa:00:00:00:00:09"])  # name of a machine
 
+    @patch("mama.cli_commands.sync_firewall", return_value=True)
+    @patch("mama.cli_commands.Util.is_root", return_value=False)
+    def test_cmd_bmc_add_keeps_leased_ip(self, _root, _sync):
+        pathlib.Path(config.DNSMASQ_LEASES_FILE).write_text(
+            "0 aa:00:00:00:00:01 192.168.5.103 pikvm *\n", encoding="utf-8"
+        )
+        with redirect_stdout(io.StringIO()), patch("mama.cli_commands.out"):
+            cmd_bmc(["add", "kvm1", "aa:00:00:00:00:01"])
+        self.assertEqual(MachineRepository.get_bmc("kvm1")["ip"], "192.168.5.103")
+
     def test_parser(self):
         args = setup_cli_parser().parse_args(["bmc", "add", "kvm1", "aa:00:00:00:00:01", "--ip", "192.168.5.50"])
         self.assertEqual(args.command, "bmc")

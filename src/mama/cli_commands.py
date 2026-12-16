@@ -948,11 +948,14 @@ def _print_bmc(b: dict) -> None:
         print(f"  controls: {', '.join(machines)}")
 
 
-def _free_bmc_ip() -> str:
+def _default_bmc_ip(mac: str) -> str:
+    """The IP the BMC already has a lease for, so it keeps working right away; else the next free one."""
+    leases = DnsmasqManager.get_active_leases() if getattr(config, "DHCP_ENABLED", True) else {}
     used = {m.get("ip", "") for m in MachineRepository.get_all()}
     used |= {b.get("ip", "") for b in MachineRepository.get_bmcs()}
-    used |= set(DnsmasqManager.get_active_leases().values()) if getattr(config, "DHCP_ENABLED", True) else set()
-    return Util.generate_auto_ip(used)
+    if leases.get(mac) and leases[mac] not in used:
+        return leases[mac]
+    return Util.generate_auto_ip(used | set(leases.values()))
 
 
 def _check_bmc_mac(mac: str, own_name: str = "") -> str:
@@ -1003,7 +1006,7 @@ def cmd_bmc(args: Optional[List[str]] = None, ip: Optional[str] = None, web_port
         if MachineRepository.get_bmc(name) or MachineRepository.get_by_name(name):
             fatal(f"The name '{name}' is already used by a BMC or machine.")
         mac = _check_bmc_mac(args[2])
-        bmc_ip = ip if ip else _free_bmc_ip()
+        bmc_ip = ip if ip else _default_bmc_ip(mac)
         if not Util.is_valid_ip(bmc_ip):
             fatal(f"Invalid IP address '{bmc_ip}'.")
         MachineRepository.add_bmc(name, mac, bmc_ip, int(getattr(config, "BMC_BASE_PORT", 8443)), web_port or 443)
