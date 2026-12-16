@@ -85,6 +85,18 @@ class MachineRepository:
                 conn.execute("ALTER TABLE machines ADD COLUMN started_at INTEGER DEFAULT NULL;")
             if "vnc_display" not in mach_cols:
                 conn.execute("ALTER TABLE machines ADD COLUMN vnc_display INTEGER DEFAULT NULL;")
+            if "bmc" not in mach_cols:
+                conn.execute("ALTER TABLE machines ADD COLUMN bmc TEXT DEFAULT '';")
+
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS bmcs (
+                    name TEXT PRIMARY KEY,
+                    mac TEXT UNIQUE NOT NULL,
+                    ip TEXT DEFAULT '',
+                    port INTEGER UNIQUE NOT NULL,
+                    web_port INTEGER DEFAULT 443
+                );
+            """)
 
             conn.execute("""
                 CREATE TABLE IF NOT EXISTS boot_history (
@@ -402,6 +414,78 @@ class MachineRepository:
             conn.execute("UPDATE machines SET vnc_display = ? WHERE name = ?", (display, name))
             conn.commit()
             return display
+
+    @classmethod
+    def get_bmcs(cls) -> List[dict]:
+        """All BMCs ordered by name."""
+        with cls._get_connection() as conn:
+            return [dict(r) for r in conn.execute("SELECT * FROM bmcs ORDER BY name ASC").fetchall()]
+
+    @classmethod
+    def get_bmc(cls, name: str) -> Optional[dict]:
+        with cls._get_connection() as conn:
+            row = conn.execute("SELECT * FROM bmcs WHERE name = ?", (name,)).fetchone()
+            return dict(row) if row else None
+
+    @classmethod
+    def add_bmc(cls, name: str, mac: str, ip: str, base_port: int, web_port: int = 443) -> int:
+        """Add a BMC and give it the lowest free outside port >= base_port. Returns the port."""
+        with cls._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            used = {int(r["port"]) for r in conn.execute("SELECT port FROM bmcs").fetchall()}
+            port = base_port
+            while port in used:
+                port += 1
+            conn.execute(
+                "INSERT INTO bmcs (name, mac, ip, port, web_port) VALUES (?, ?, ?, ?, ?)",
+                (name, mac, ip, port, web_port),
+            )
+            conn.commit()
+            return port
+
+    @classmethod
+    def update_bmc_fields(cls, name: str, fields: Dict[str, Any]) -> None:
+        if not fields:
+            return
+        set_clause = ", ".join([f"{col} = ?" for col in fields.keys()])
+        with cls._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute(f"UPDATE bmcs SET {set_clause} WHERE name = ?", list(fields.values()) + [name])
+            conn.commit()
+
+    @classmethod
+    def delete_bmc(cls, name: str) -> bool:
+        """Delete a BMC and unlink it from its machines."""
+        with cls._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            cursor = conn.execute("DELETE FROM bmcs WHERE name = ?", (name,))
+            conn.execute("UPDATE machines SET bmc = '' WHERE bmc = ?", (name,))
+            conn.commit()
+            return cursor.rowcount > 0
+
+    @classmethod
+    def set_machine_bmc(cls, machine_name: str, bmc_name: str) -> None:
+        """Link a machine to a BMC ('' unlinks)."""
+        with cls._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute("UPDATE machines SET bmc = ? WHERE name = ?", (bmc_name, machine_name))
+            conn.commit()
+
+    @classmethod
+    def get_machine_bmc(cls, machine_name: str) -> Optional[dict]:
+        """The BMC linked to a machine, if any."""
+        with cls._get_connection() as conn:
+            row = conn.execute(
+                "SELECT b.* FROM machines m JOIN bmcs b ON b.name = m.bmc WHERE m.name = ?", (machine_name,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    @classmethod
+    def get_bmc_links(cls) -> Dict[str, str]:
+        """Machine name -> linked BMC name, for machines that have one."""
+        with cls._get_connection() as conn:
+            rows = conn.execute("SELECT name, bmc FROM machines WHERE bmc IS NOT NULL AND bmc != ''").fetchall()
+            return {r["name"]: r["bmc"] for r in rows}
 
     @classmethod
     def rename_machine(cls, old_name: str, new_name: str) -> None:

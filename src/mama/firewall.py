@@ -9,7 +9,9 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from rich.table import Table
 
+from . import bmc
 from . import config
+from . import net_mgr
 from .logger import debug, error, out
 from .repository import MachineRepository
 from .util import Util
@@ -396,6 +398,58 @@ class FirewallManager:
         return result
 
     @classmethod
+    def get_outside_zone(cls) -> Optional[str]:
+        """Zone of the interface carrying the default route, where outside traffic arrives."""
+        dev, _ = net_mgr.get_default_route()
+        if dev:
+            code, stdout, _ = cls.run_cmd([f"--get-zone-of-interface={dev}"])
+            if code == 0 and stdout.strip():
+                return stdout.strip()
+        code, stdout, _ = cls.run_cmd(["--get-default-zone"])
+        return stdout.strip() if code == 0 and stdout.strip() else None
+
+    @classmethod
+    def _sync_bmc_forwards(cls) -> Tuple[bool, bool]:
+        """Forward each BMC's outside port to its web UI. Returns (ok, changed); needs a reload.
+
+        Only forwards on ports in the BMC port range are touched, so forwards set up
+        by hand elsewhere are kept.
+        """
+        zone = cls.get_outside_zone()
+        desired = bmc.forward_ports(MachineRepository.get_bmcs())
+        if not zone:
+            if desired:
+                error("[Firewall] Could not find the firewalld zone of the default route interface; BMCs are not forwarded")
+                return False, False
+            return True, False
+
+        scope = f"--zone={zone}"
+        code, stdout, stderr = cls.run_cmd(["--permanent", scope, "--list-forward-ports"])
+        if code != 0:
+            debug(f"[Firewall] Could not list forward ports of {zone}: {stderr}")
+            return False, False
+
+        ok = True
+        changed = False
+        for entry in stdout.split():
+            fields = bmc.parse_forward_port(entry)
+            if not fields or not fields["port"].isdigit() or not bmc.is_managed_port(int(fields["port"])):
+                continue
+            if entry not in desired:
+                code, _, stderr = cls.run_cmd(["--permanent", scope, f"--remove-forward-port={entry}"])
+                ok = ok and code == 0
+                changed = True
+        current = stdout.split()
+        for entry in desired:
+            if entry not in current:
+                code, _, stderr = cls.run_cmd(["--permanent", scope, f"--add-forward-port={entry}"])
+                if code != 0:
+                    error(f"[Firewall] Could not add BMC forward '{entry}' to zone {zone}: {stderr}")
+                    ok = False
+                changed = True
+        return ok, changed
+
+    @classmethod
     def sync(cls) -> bool:
         """Reconcile firewalld zones, policies and IP bindings with the database and running machines."""
         if not cls.is_available():
@@ -426,6 +480,10 @@ class FirewallManager:
             if zone.startswith(ZONE_PREFIX) and zone not in wanted_zones:
                 cls.run_cmd(["--permanent", f"--delete-zone={zone}"])
                 changed = True
+
+        bmc_ok, bmc_changed = cls._sync_bmc_forwards()
+        ok = ok and bmc_ok
+        changed = changed or bmc_changed
 
         if changed and not cls.reload():
             return False

@@ -58,6 +58,10 @@ VM_DEFAULT_CPUS: Optional[int] = None
 VNC_ENABLED: bool = True  # Give every VM a VNC console on 127.0.0.1 of the MAMA host
 VNC_BASE_DISPLAY: int = 10  # First VNC display number handed out (port 5900 + display)
 
+# BMCs (e.g. PiKVM) whose web UI is forwarded from the MAMA host's outside address
+BMC_BASE_PORT: int = 8443  # First outside port handed out to a BMC
+BMC_PUBLIC_HOST: str = ""  # Outside address shown for BMCs; empty = source address of the default route
+
 # Machine Management Delays and Timeouts (in seconds, unless noted)
 START_TIMEOUT_DEFAULT: int = 4 * 60  # Default timeout to wait for machine boot
 STOP_TIMEOUT: int = 30  # Timeout to wait for machine power-off
@@ -82,7 +86,7 @@ def load_config(conf_path: Optional[str] = None) -> None:
     global FIREWALL_ENABLED, FIREWALL_LAN_NETWORK, FIREWALL_ADMIN_IPS
     global BOOT_MENU_ENABLED, BOOT_MENU_TIMEOUT, BOOT_MENU_SINGLE_OS
     global DEBUG, DEBUG_LOCK, DEBUG_PID, VM_DEFAULT_RAM_MB, VM_HOST_RAM_RESERVE_MB, VM_DEFAULT_CPUS
-    global VNC_ENABLED, VNC_BASE_DISPLAY
+    global VNC_ENABLED, VNC_BASE_DISPLAY, BMC_BASE_PORT, BMC_PUBLIC_HOST
     global START_TIMEOUT_DEFAULT, STOP_TIMEOUT, SSH_CMD_TIMEOUT, POWER_CYCLE_DELAY, RESOURCE_WAIT_TIMEOUT
 
     target_conf = conf_path or os.environ.get("MAMA_CONF") or CONF_FILE
@@ -194,6 +198,8 @@ def load_config(conf_path: Optional[str] = None) -> None:
 
     VNC_ENABLED = get_val("VNC_ENABLED", VNC_ENABLED, bool)
     VNC_BASE_DISPLAY = get_val("VNC_BASE_DISPLAY", VNC_BASE_DISPLAY, int)
+    BMC_BASE_PORT = get_val("BMC_BASE_PORT", BMC_BASE_PORT, int)
+    BMC_PUBLIC_HOST = get_val("BMC_PUBLIC_HOST", BMC_PUBLIC_HOST)
 
     # Timeouts
     START_TIMEOUT_DEFAULT = get_val("START_TIMEOUT_DEFAULT", START_TIMEOUT_DEFAULT, int)

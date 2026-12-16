@@ -139,6 +139,18 @@ class DnsmasqManager:
             else:
                 lines.append(f"dhcp-host={mac}")
 
+        bmcs = MachineRepository.get_bmcs()
+        if bmcs:
+            lines.append("")
+            lines.append("# BMCs (mama bmc)")
+            for b in bmcs:
+                mac = b.get("mac", "").strip().lower()
+                if not mac or mac in managed_macs:
+                    continue
+                managed_macs.add(mac)
+                ip = (b.get("ip") or "").strip()
+                lines.append(f"dhcp-host={mac},{ip},{b['name']}" if ip else f"dhcp-host={mac},{b['name']}")
+
         custom_hosts = cls.get_existing_custom_hosts(managed_macs)
         if custom_hosts:
             lines.append("")

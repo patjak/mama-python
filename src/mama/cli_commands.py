@@ -13,6 +13,7 @@ import questionary
 from rich.console import Console
 from rich.table import Table
 
+from . import bmc
 from . import config
 from . import vm_mgr
 from .bootinfo import bootinfo
@@ -211,6 +212,7 @@ def generate_machines_table(
     if verbose:
         table.add_column("IP", style="green")
         table.add_column("MAC", style="magenta")
+        table.add_column("BMC", style="cyan")
     table.add_column("State")
     table.add_column("On", justify="center")
     table.add_column("Up", justify="right")
@@ -223,6 +225,7 @@ def generate_machines_table(
 
     machs = Machine.get_all()
     queue_counts = JobQueue.get_queue_counts()
+    bmc_links = MachineRepository.get_bmc_links() if verbose else {}
 
     def fetch_mach_info(mach: Machine) -> dict:
         q_count = queue_counts.get(mach.name, 0)
@@ -305,7 +308,7 @@ def generate_machines_table(
     for i, data in enumerate(results, start=1):
         row = [str(i), data["name"]]
         if verbose:
-            row.extend([data["ip"], data["mac"]])
+            row.extend([data["ip"], data["mac"], bmc_links.get(data["name"], "-")])
         row.extend([
             data["state_str"],
             data["started_str"],
@@ -441,7 +444,7 @@ def cmd_new() -> None:
             return
         ans_str = ans.strip()
         if not ans_str:
-            existing_ips = {m.get("ip", "") for m in MachineRepository.get_all()}
+            existing_ips = {m.get("ip", "") for m in MachineRepository.get_all() + MachineRepository.get_bmcs()}
             try:
                 ip = Util.generate_auto_ip(existing_ips)
                 out(f"Auto-generated IP: {ip}")
@@ -452,7 +455,7 @@ def cmd_new() -> None:
         if not Util.is_valid_ip(ans_str):
             error("Invalid IP address format (e.g. 192.168.2.100)")
         else:
-            existing_ips = {m.get("ip", "") for m in MachineRepository.get_all() if m.get("ip")}
+            existing_ips = {m.get("ip", "") for m in MachineRepository.get_all() + MachineRepository.get_bmcs() if m.get("ip")}
             if ans_str in existing_ips:
                 error(f"IP address {ans_str} is already assigned to another machine")
             else:
@@ -923,6 +926,137 @@ def cmd_vnc(arg: Union[str, bool]) -> None:
     print(f"  then connect the client to localhost:{port}")
 
 
+BMC_SETTABLE = ("ip", "mac", "web-port")
+
+
+def _apply_bmc_changes() -> None:
+    """Push BMC changes to dnsmasq (reservations) and firewalld (port forwards)."""
+    if getattr(config, "DHCP_ENABLED", True):
+        if Util.is_root():
+            DnsmasqManager.reload_or_restart()
+        else:
+            out("Note: Run 'sudo mama dhcp sync' to update the BMC's DHCP reservation.")
+    if not sync_firewall():
+        fatal("Failed to update the BMC port forwards. Run 'sudo mama firewall sync --debug' for details.")
+
+
+def _print_bmc(b: dict) -> None:
+    machines = sorted(m for m, name in MachineRepository.get_bmc_links().items() if name == b["name"])
+    print(f"BMC '{b['name']}' ({b['mac']}): {bmc.web_url(b)}")
+    print(f"  inside the MAMA network: {bmc.local_url(b)}")
+    if machines:
+        print(f"  controls: {', '.join(machines)}")
+
+
+def _free_bmc_ip() -> str:
+    used = {m.get("ip", "") for m in MachineRepository.get_all()}
+    used |= {b.get("ip", "") for b in MachineRepository.get_bmcs()}
+    used |= set(DnsmasqManager.get_active_leases().values()) if getattr(config, "DHCP_ENABLED", True) else set()
+    return Util.generate_auto_ip(used)
+
+
+def _check_bmc_mac(mac: str, own_name: str = "") -> str:
+    from .net_mgr import clean_mac
+
+    mac = clean_mac(mac)
+    if not re.match(r"^([0-9a-f]{2}:){5}[0-9a-f]{2}$", mac):
+        fatal(f"Invalid MAC address '{mac}'.")
+    if MachineRepository.get_by_mac(mac):
+        fatal(f"MAC {mac} already belongs to machine '{MachineRepository.get_by_mac(mac)['name']}'.")
+    for b in MachineRepository.get_bmcs():
+        if b["mac"] == mac and b["name"] != own_name:
+            fatal(f"MAC {mac} already belongs to BMC '{b['name']}'.")
+    return mac
+
+
+def cmd_bmc(args: Optional[List[str]] = None, ip: Optional[str] = None, web_port: Optional[int] = None) -> None:
+    """Manage BMCs and show how to reach their web UI from outside the MAMA network."""
+    Log.set_file(False)
+    args = list(args or [])
+    action = args[0] if args else "list"
+
+    if action == "list":
+        bmcs = MachineRepository.get_bmcs()
+        if not bmcs:
+            out("No BMCs configured. Add one with 'mama bmc add <name> <mac>'.")
+            return
+        links = MachineRepository.get_bmc_links()
+        table = Table(title="BMCs", header_style="bold cyan", border_style="bright_blue", title_style="bold white")
+        table.add_column("Name", style="bold white")
+        table.add_column("MAC", style="magenta")
+        table.add_column("IP", style="green")
+        urls = [bmc.web_url(b) for b in bmcs]
+        table.add_column("Web UI", style="bold green", no_wrap=True, min_width=max(len(u) for u in urls))
+        table.add_column("Machines")
+        for b, url in zip(bmcs, urls):
+            machines = sorted(m for m, name in links.items() if name == b["name"])
+            table.add_row(b["name"], b["mac"], b["ip"] or "-", url, ", ".join(machines) or "-")
+        Console().print(table)
+        return
+
+    if action == "add":
+        if len(args) != 3:
+            fatal("Usage: mama bmc add <name> <mac> [--ip IP] [--web-port PORT]")
+        name = args[1]
+        if not re.match(r"^[a-zA-Z0-9_\-\.]+$", name):
+            fatal(f"Invalid BMC name '{name}'. Use only alphanumeric characters, dashes, dots and underscores.")
+        if MachineRepository.get_bmc(name) or MachineRepository.get_by_name(name):
+            fatal(f"The name '{name}' is already used by a BMC or machine.")
+        mac = _check_bmc_mac(args[2])
+        bmc_ip = ip if ip else _free_bmc_ip()
+        if not Util.is_valid_ip(bmc_ip):
+            fatal(f"Invalid IP address '{bmc_ip}'.")
+        MachineRepository.add_bmc(name, mac, bmc_ip, int(getattr(config, "BMC_BASE_PORT", 8443)), web_port or 443)
+        _apply_bmc_changes()
+        _print_bmc(MachineRepository.get_bmc(name))
+        print(f"Link it to a machine with: mama set <machine> bmc {name}")
+        return
+
+    if action in ("delete", "remove"):
+        if len(args) != 2:
+            fatal("Usage: mama bmc delete <name>")
+        if not MachineRepository.delete_bmc(args[1]):
+            fatal(f"BMC '{args[1]}' doesn't exist.")
+        out(f"Deleted BMC '{args[1]}'.")
+        _apply_bmc_changes()
+        return
+
+    if action == "set":
+        if len(args) != 4 or args[2] not in BMC_SETTABLE:
+            fatal(f"Usage: mama bmc set <name> {{{'|'.join(BMC_SETTABLE)}}} <value>")
+        name, attr, val = args[1], args[2], args[3]
+        if not MachineRepository.get_bmc(name):
+            fatal(f"BMC '{name}' doesn't exist.")
+        if attr == "ip":
+            if not Util.is_valid_ip(val):
+                fatal(f"Invalid IP address '{val}'.")
+            fields = {"ip": val}
+        elif attr == "mac":
+            fields = {"mac": _check_bmc_mac(val, own_name=name)}
+        else:
+            if not val.isdigit() or not 0 < int(val) < 65536:
+                fatal(f"Invalid port '{val}'.")
+            fields = {"web_port": int(val)}
+        MachineRepository.update_bmc_fields(name, fields)
+        _apply_bmc_changes()
+        _print_bmc(MachineRepository.get_bmc(name))
+        return
+
+    # A machine name shows its BMC, a BMC name shows that BMC
+    if len(args) != 1:
+        fatal("Usage: mama bmc [list | add <name> <mac> | delete <name> | set <name> <attr> <value> | <machine or BMC>]")
+    target = args[0]
+    if MachineRepository.get_by_name(target):
+        b = MachineRepository.get_machine_bmc(target)
+        if not b:
+            fatal(f"Machine '{target}' has no BMC. Link one with 'mama set {target} bmc <name>'.")
+    else:
+        b = MachineRepository.get_bmc(target)
+        if not b:
+            fatal(f"No machine or BMC named '{target}'.")
+    _print_bmc(b)
+
+
 def cmd_log(
     arg: Union[str, bool, None] = False,
     vm: bool = False,
@@ -1120,7 +1254,7 @@ def cmd_set(machine: Union[str, bool, None] = False, attr: Optional[str] = None,
         attrs = [
             "state", "os", "kernel", "resources", "params",
             "vmparams", "startcmd", "stopcmd", "powercmd",
-            "start-timeout", "stop-timeout", "only-vm"
+            "start-timeout", "stop-timeout", "only-vm", "bmc"
         ]
         attr = questionary.select("Select attribute to set:", choices=attrs).ask()
         if not attr:
@@ -1163,7 +1297,7 @@ def cmd_get(machine: Union[str, bool, None] = False, attr: Optional[str] = None)
         attrs = [
             "state", "status", "os", "params", "resources", "kernel", "reservation",
             "ip", "mac", "vmparams", "startcmd", "stopcmd", "powercmd", "power",
-            "start-timeout", "stop-timeout", "is_started", "only_vm", "nfs-mounted"
+            "start-timeout", "stop-timeout", "is_started", "only_vm", "nfs-mounted", "bmc"
         ]
         attr = questionary.select("Select attribute to get:", choices=attrs).ask()
         if not attr:

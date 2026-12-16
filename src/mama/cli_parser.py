@@ -5,14 +5,16 @@ import pathlib
 from typing import Any, List, Optional
 
 try:
-    from rich_argparse import RichHelpFormatter
+    from rich_argparse import RawDescriptionRichHelpFormatter, RichHelpFormatter
     HELP_FORMATTER = RichHelpFormatter
+    RAW_HELP_FORMATTER = RawDescriptionRichHelpFormatter
     RichHelpFormatter.styles["argparse.groups"] = "bold cyan"
     RichHelpFormatter.styles["argparse.args"] = "yellow"
     RichHelpFormatter.styles["argparse.metavar"] = "green"
     RichHelpFormatter.styles["argparse.prog"] = "bold magenta"
 except ImportError:
     HELP_FORMATTER = argparse.HelpFormatter
+    RAW_HELP_FORMATTER = argparse.RawDescriptionHelpFormatter
 
 try:
     import argcomplete
@@ -314,6 +316,21 @@ def setup_cli_parser() -> argparse.ArgumentParser:
     )
     p_vnc_mach = p_vnc.add_argument("machine", nargs="?", default=False, help="Target machine")
     p_vnc_mach.completer = machine_completer
+
+    p_bmc = subparsers.add_parser(
+        "bmc", parents=[parent_parser], help="Manage BMCs and show their web UI address", formatter_class=RAW_HELP_FORMATTER,
+        description=(
+            "mama bmc                          list BMCs\n"
+            "mama bmc <machine or BMC>         show the web UI address\n"
+            "mama bmc add <name> <mac>         add a BMC (fixed IP and outside port)\n"
+            "mama bmc set <name> ip|mac|web-port <value>\n"
+            "mama bmc delete <name>\n"
+            "Link a machine to its BMC with: mama set <machine> bmc <name>"
+        ),
+    )
+    p_bmc.add_argument("bmc_args", nargs="*", metavar="args", help="Action and arguments (see above)")
+    p_bmc.add_argument("--ip", default=None, help="IP address for 'add' (default: next free address)")
+    p_bmc.add_argument("--web-port", type=int, default=None, help="Port of the BMC's web UI for 'add' (default 443)")
 
     p_stop = subparsers.add_parser("stop", parents=[parent_parser], help="Stop machine", formatter_class=HELP_FORMATTER)
     p_stop_mach = p_stop.add_argument("machine", nargs="?", default=False, help="Target machine")

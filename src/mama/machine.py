@@ -16,6 +16,7 @@ import questionary
 from rich.console import Console
 from rich.table import Table
 
+from . import bmc
 from . import config
 from . import net_mgr
 from . import vm_mgr
@@ -191,6 +192,9 @@ class Machine:
         cmd = cmd.replace("$PID", str(os.getpid()))
         cmd = cmd.replace("$MAMA_PATH", getattr(config, "MAMA_PATH", ""))
         cmd = cmd.replace("$MAMA_HOST", getattr(config, "MAMA_HOST", ""))
+        if "$BMC_IP" in cmd:
+            bmc_row = MachineRepository.get_machine_bmc(self.name)
+            cmd = cmd.replace("$BMC_IP", (bmc_row or {}).get("ip") or "")
         return cmd
 
     def get_dir(self) -> pathlib.Path:
@@ -669,6 +673,13 @@ class Machine:
         if self.reservation:
             table.add_row("Reserved by", f"[bold magenta]{self.reservation}[/bold magenta]")
 
+        bmc_row = MachineRepository.get_machine_bmc(self.name)
+        if bmc_row:
+            table.add_row(
+                "BMC",
+                f"{bmc_row['name']} [green]{bmc.web_url(bmc_row)}[/green] [dim](inside: {bmc.local_url(bmc_row)})[/dim]",
+            )
+
         nested = Machine.get_nested_resources(self.name)
         nested_str = f" [dim](nested: {nested})[/dim]" if nested else ""
 
@@ -790,6 +801,21 @@ class Machine:
         else:
             self.error(f"Kernel {val_str} doesn't exist. Aborting.")
 
+    def _set_bmc(self, val: Any) -> None:
+        if val is False or val == "":
+            choices = ["(none)"] + [b["name"] for b in MachineRepository.get_bmcs()]
+            val = questionary.select("Select BMC:", choices=choices).ask()
+            if val is None:
+                return
+        name = str(val).strip()
+        if name.lower() in ("(none)", "none", "clear", '""', "''"):
+            name = ""
+        if name and not MachineRepository.get_bmc(name):
+            self.error(f"BMC '{name}' doesn't exist. Add it with 'mama bmc add {name} <mac>'.")
+            return
+        MachineRepository.set_machine_bmc(self.name, name)
+        self.out(f"Setting BMC to: {name or '(none)'}")
+
     def set(self, attr: str, val: Any = "") -> None:
         def prompt_text(prompt_msg: str) -> str:
             res = questionary.text(prompt_msg).ask()
@@ -806,6 +832,8 @@ class Machine:
             self._set_os(val)
         elif attr == "kernel":
             self._set_kernel(val)
+        elif attr == "bmc":
+            self._set_bmc(val)
         elif attr in self.SETTABLE_FIELDS:
             label, prompt_msg, field_name = self.SETTABLE_FIELDS[attr]
             curr_val = getattr(self, field_name, "")
@@ -942,6 +970,7 @@ class Machine:
             "stop_timeout": lambda: self.stop_timeout,
             "is_started": lambda: self.is_started,
             "only_vm": lambda: self.only_vm,
+            "bmc": lambda: (MachineRepository.get_machine_bmc(self.name) or {}).get("name", ""),
         }
         getter = dispatch.get(attr_norm)
         if getter:

@@ -208,6 +208,13 @@ def main() -> None:
     elif args.command == "vnc":
         cli_commands.cmd_vnc(arg=args.machine)
 
+    elif args.command == "bmc":
+        cli_commands.cmd_bmc(
+            args=args.bmc_args,
+            ip=getattr(args, "ip", None),
+            web_port=getattr(args, "web_port", None),
+        )
+
     elif args.command == "stop":
         cli_commands.cmd_stop(arg=args.machine)
 

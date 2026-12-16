@@ -3,7 +3,7 @@ from __future__ import annotations
 import pathlib
 import socket
 import subprocess
-from typing import Optional, Union
+from typing import Optional, Tuple, Union
 
 from . import config
 from .util import Util
@@ -85,6 +85,21 @@ def get_ip_from_mac(mac: str) -> Optional[str]:
     except OSError:
         pass
     return None
+
+
+def get_default_route() -> Tuple[Optional[str], Optional[str]]:
+    """(interface, source address) of the default route, e.g. ('ens18', '192.168.1.120')."""
+    try:
+        # 'ip route get' only does a route lookup; nothing is sent
+        res = subprocess.run(["ip", "-4", "route", "get", "1.1.1.1"], capture_output=True, text=True)
+    except OSError:
+        return None, None
+    if res.returncode != 0:
+        return None, None
+    words = res.stdout.split()
+    dev = words[words.index("dev") + 1] if "dev" in words[:-1] else None
+    src = words[words.index("src") + 1] if "src" in words[:-1] else None
+    return dev, src
 
 
 def is_pingable(ip: str) -> bool:
