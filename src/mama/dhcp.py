@@ -218,8 +218,8 @@ class DnsmasqManager:
         return False
 
     @classmethod
-    def get_active_leases(cls) -> Dict[str, str]:
-        """Parse dnsmasq lease database into a MAC -> IP lookup dictionary."""
+    def get_lease_details(cls) -> List[Dict[str, Any]]:
+        """Parse the dnsmasq lease database into dicts with mac, ip, hostname and expiry (epoch, 0 = never)."""
         lease_file = pathlib.Path(
             getattr(config, "DNSMASQ_LEASES_FILE", "/var/lib/misc/dnsmasq.leases")
         )
@@ -228,20 +228,26 @@ class DnsmasqManager:
             if fallback.exists():
                 lease_file = fallback
             else:
-                return {}
+                return []
 
-        leases: Dict[str, str] = {}
+        details: List[Dict[str, Any]] = []
         try:
+            # Each line: <expiry> <mac> <ip> <hostname or *> <client-id>
             for line in lease_file.read_text(encoding="utf-8").splitlines():
                 parts = line.strip().split()
                 if len(parts) >= 3:
-                    mac = parts[1].strip().lower()
-                    ip = parts[2].strip()
-                    leases[mac] = ip
+                    hostname = parts[3] if len(parts) >= 4 and parts[3] != "*" else ""
+                    expiry = int(parts[0]) if parts[0].isdigit() else 0
+                    details.append({"mac": parts[1].strip().lower(), "ip": parts[2].strip(), "hostname": hostname, "expiry": expiry})
         except Exception as e:
             debug(f"[DHCP] Could not read leases file: {e}")
 
-        return leases
+        return details
+
+    @classmethod
+    def get_active_leases(cls) -> Dict[str, str]:
+        """Parse dnsmasq lease database into a MAC -> IP lookup dictionary."""
+        return {lease["mac"]: lease["ip"] for lease in cls.get_lease_details()}
 
     @classmethod
     def sync_leases_to_db(cls) -> int:

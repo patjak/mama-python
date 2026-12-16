@@ -75,6 +75,39 @@ class TestDhcp(unittest.TestCase):
         self.assertEqual(leases["00:11:22:33:44:55"], "192.168.2.105")
         self.assertEqual(leases["66:77:88:99:aa:bb"], "192.168.2.106")
 
+    def test_cmd_dhcp_leases_shows_owner_hostname_and_expiry(self):
+        import io
+        import time
+        from rich.console import Console
+        from mama.cli_commands import cmd_dhcp
+        from mama.machine import Machine
+
+        MachineRepository.add_machine(Machine(name="ws", mac="00:11:22:33:44:55"))
+        MachineRepository.add_bmc("kvm1", "66:77:88:99:aa:bb", "192.168.2.106", 8443)
+        soon = int(time.time()) + 3 * 3600 + 120
+        self.leases_file.write_text(
+            f"{soon} 00:11:22:33:44:55 192.168.2.105 workstation *\n"
+            f"0 66:77:88:99:aa:bb 192.168.2.106 pikvm *\n"
+            f"{soon} de:ad:be:ef:00:01 192.168.2.20 * *\n",
+            encoding="utf-8",
+        )
+        details = DnsmasqManager.get_lease_details()
+        self.assertEqual(details[2], {"mac": "de:ad:be:ef:00:01", "ip": "192.168.2.20", "hostname": "", "expiry": soon})
+
+        buf = io.StringIO()
+        with patch("mama.cli_commands.Console", return_value=Console(file=buf, width=200)), \
+                patch("mama.cli_commands.out") as mock_out:
+            cmd_dhcp("leases")
+        text = buf.getvalue()
+        self.assertIn("machine ws", text)
+        self.assertIn("BMC kvm1", text)
+        self.assertIn("unknown", text)
+        self.assertIn("never", text)
+        self.assertIn("3h", text)
+        # Sorted by IP: .20 before .105
+        self.assertLess(text.index("192.168.2.20 "), text.index("192.168.2.105"))
+        mock_out.assert_called_once()
+
     def test_sync_leases_to_db(self):
         # Insert a started machine with MAC 00:11:22:33:44:55 and empty IP
         MachineRepository.upsert_machine({

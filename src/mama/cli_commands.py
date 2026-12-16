@@ -1322,21 +1322,44 @@ def cmd_dhcp(dhcp_action: Optional[str], mtu: Optional[int] = None) -> None:
         out(f"Synchronized DHCP leases: {count} machine(s) updated.")
     elif dhcp_action == "leases":
         DnsmasqManager.sync_leases_to_db()
-        leases = DnsmasqManager.get_active_leases()
+        leases = DnsmasqManager.get_lease_details()
         if not leases:
             out("No active DHCP leases found.")
         else:
+            owners = {m["mac"].lower(): f"machine [bold]{m['name']}[/bold]" for m in MachineRepository.get_all() if m.get("mac")}
+            owners.update({b["mac"].lower(): f"BMC [bold]{b['name']}[/bold]" for b in MachineRepository.get_bmcs()})
+            now = int(time.time())
+
+            def ip_key(lease: dict) -> tuple:
+                return tuple(int(p) if p.isdigit() else 0 for p in lease["ip"].split("."))
+
             console = Console()
             table = Table(
                 title="Active DHCP Leases",
                 header_style="bold cyan",
                 border_style="bright_blue",
             )
+            table.add_column("IP", style="bold green")
             table.add_column("MAC Address", style="bold yellow")
-            table.add_column("Assigned IP", style="bold green")
-            for mac, ip in leases.items():
-                table.add_row(mac, ip)
+            table.add_column("Hostname")
+            table.add_column("Belongs to")
+            table.add_column("Expires", justify="right")
+            unknown = 0
+            for lease in sorted(leases, key=ip_key):
+                owner = owners.get(lease["mac"])
+                if not owner:
+                    unknown += 1
+                    owner = "[yellow]unknown[/yellow]"
+                if not lease["expiry"]:
+                    expires = "never"
+                elif lease["expiry"] <= now:
+                    expires = "[dim]expired[/dim]"
+                else:
+                    expires = format_duration(lease["expiry"] - now, max_units=2)
+                table.add_row(lease["ip"], lease["mac"], lease["hostname"] or "[dim]-[/dim]", owner, expires)
             console.print(table)
+            if unknown:
+                out("Unknown devices are not in MAMA. Add a BMC with 'mama bmc add <name> <mac>'.")
     else:
         out("Unknown or missing DHCP action. See `mama dhcp --help`.")
 
